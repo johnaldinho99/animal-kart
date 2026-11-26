@@ -110,4 +110,15 @@ tools/              Förhandsvisning av banorna ovanifrån
 
 Vill du justera balansen, till exempel fart, drift, föremål eller NPC:ernas nivå,
 ändrar du i `js/config.js`. Banorna beskrivs som raksträckor och kurvor i
-`js/data/tracks.js`.
+`js/data/tracks.js`. Öppna <http://localhost:8000/tools/track-preview.html> för att
+se alla banor ovanifrån.
+
+## Hur det byggdes
+
+Byggt med Claude Code i VS Code (26 nov 2026).
+
+| | |
+|---|---|
+| Tid | Cirka 2 h 20 min från svar på kontrollfrågorna till pushad kod (20:20–22:40, enligt commit-tider) |
+| Testning | 56 enhetstester i Node. Dessutom automatiska körningar i headless Chrome, där alla tre banorna och ett helt Grand Prix kördes med autopilot och skärmdumparna granskades |
+| Tokens / kostnad | Ej uppmätt – abonnemanget visar ingen token- eller kostnadsrapport |
