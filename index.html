@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vilda Varvet</title>
+  <meta name="description" content="Kartspel i 3D med påhittade hybriddjur, föremål och tre banor.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏁</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="game" aria-label="Spelplan"></canvas>
+
+  <div id="ui">
+    <section class="screen" id="screen-loading">
+      <div class="loading-card">
+        <div class="logo small">Vilda <span>Varvet</span></div>
+        <p id="loading-text">Laddar …</p>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-title" hidden>
+      <div class="title-wrap">
+        <h1 class="logo">Vilda <span>Varvet</span></h1>
+        <p class="tagline">Kartracing med påhittade djur</p>
+        <nav class="menu" data-nav="vertical">
+          <button class="btn primary" data-action="gp">🏆 Grand Prix</button>
+          <button class="btn" data-action="single">🏁 Enkelt race</button>
+          <button class="btn" data-action="settings">⚙️ Inställningar</button>
+          <button class="btn" data-action="help">❓ Hur man spelar</button>
+        </nav>
+        <div class="trophy-shelf" id="trophy-shelf"></div>
+      </div>
+      <p class="hint">↑ ↓ välj · Enter bekräfta</p>
+    </section>
+
+    <section class="screen" id="screen-select" hidden>
+      <div class="panel select-panel">
+        <h2>Välj förare</h2>
+        <div class="char-grid" id="char-grid" data-nav="grid" data-cols="4"></div>
+        <h3>Välj fordon</h3>
+        <div class="veh-grid" id="veh-grid" data-nav="grid" data-cols="4"></div>
+        <div class="actions">
+          <button class="btn" data-action="back">Tillbaka</button>
+          <button class="btn primary" data-action="next">Fortsätt ▶</button>
+        </div>
+      </div>
+      <div class="select-info">
+        <div class="sel-name" id="sel-name"></div>
+        <div class="sel-mix" id="sel-mix"></div>
+        <p class="sel-desc" id="sel-desc"></p>
+        <div class="sel-veh" id="sel-veh"></div>
+        <div class="stats" id="sel-stats"></div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-difficulty" hidden>
+      <div class="panel wide">
+        <h2 id="diff-title">Svårighetsgrad</h2>
+        <div class="diff-grid" id="diff-grid" data-nav="grid" data-cols="3"></div>
+        <div class="gp-tracks" id="gp-tracks"></div>
+        <div class="actions">
+          <button class="btn" data-action="back">Tillbaka</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-track" hidden>
+      <div class="panel wide">
+        <h2>Välj bana</h2>
+        <div class="track-grid" id="track-grid" data-nav="grid" data-cols="3"></div>
+        <div class="actions">
+          <button class="btn" data-action="back">Tillbaka</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="hud" hidden>
+      <div class="hud-item">
+        <div class="item-slot" id="hud-item"></div>
+        <div class="item-count" id="hud-item-count"></div>
+      </div>
+      <div class="hud-top-right">
+        <div class="hud-pos"><span id="hud-pos">8</span><small id="hud-pos-suffix">:e</small></div>
+        <div class="hud-lap" id="hud-lap">Varv 1/3</div>
+        <div class="hud-time" id="hud-time">0:00.00</div>
+      </div>
+      <ol class="hud-standings" id="hud-standings"></ol>
+      <canvas class="hud-map" id="hud-map" width="240" height="240"></canvas>
+      <div class="hud-speed"><span id="hud-speed">0</span><small>km/h</small></div>
+      <div class="hud-center" id="hud-center"></div>
+      <div class="hud-msg" id="hud-msg"></div>
+      <div class="hud-track" id="hud-track"></div>
+    </section>
+
+    <section class="screen dim" id="screen-pause" hidden>
+      <div class="panel narrow">
+        <h2>Paus</h2>
+        <nav class="menu" data-nav="vertical">
+          <button class="btn primary" data-action="resume">Fortsätt</button>
+          <button class="btn" data-action="restart">Starta om racet</button>
+          <button class="btn" data-action="settings">Inställningar</button>
+          <button class="btn" data-action="quit">Avsluta till menyn</button>
+        </nav>
+      </div>
+    </section>
+
+    <section class="screen dim" id="screen-results" hidden>
+      <div class="panel results-panel">
+        <h2 id="results-title">Resultat</h2>
+        <p class="results-sub" id="results-sub"></p>
+        <div class="results-body">
+          <table class="results" id="results-table"></table>
+          <div class="standings-box" id="standings-box"></div>
+        </div>
+        <nav class="actions" id="results-actions" data-nav="horizontal"></nav>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-podium" hidden>
+      <div class="podium-text">
+        <h2 id="podium-title">Vilda Cupen</h2>
+        <p id="podium-sub"></p>
+      </div>
+      <div class="panel podium-panel">
+        <ol class="podium-list" id="podium-table"></ol>
+        <nav class="actions" data-nav="horizontal">
+          <button class="btn primary" data-action="menu">Till menyn</button>
+        </nav>
+      </div>
+    </section>
+
+    <section class="screen dim" id="screen-settings" hidden>
+      <div class="panel narrow">
+        <h2>Inställningar</h2>
+        <div class="settings" data-nav="vertical">
+          <label class="toggle"><span>Ljudeffekter</span><input type="checkbox" id="set-sfx"></label>
+          <label class="toggle"><span>Musik</span><input type="checkbox" id="set-music"></label>
+          <label class="slider"><span>Volym</span><input type="range" id="set-volume" min="0" max="1" step="0.05"></label>
+          <label class="toggle"><span>Automatisk gas</span><input type="checkbox" id="set-autogas"></label>
+          <button class="btn primary" data-action="back">Klar</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen dim" id="screen-help" hidden>
+      <div class="panel wide help">
+        <h2>Hur man spelar</h2>
+        <div class="help-cols">
+          <div>
+            <h3>Kontroller</h3>
+            <table class="keys">
+              <tr><td><kbd>↑</kbd> <kbd>W</kbd></td><td>Gasa</td></tr>
+              <tr><td><kbd>↓</kbd> <kbd>S</kbd></td><td>Broms / back</td></tr>
+              <tr><td><kbd>←</kbd> <kbd>→</kbd> <kbd>A</kbd> <kbd>D</kbd></td><td>Styr</td></tr>
+              <tr><td><kbd>Shift</kbd></td><td>Drift: håll i kurvan, släpp för turbo</td></tr>
+              <tr><td><kbd>Mellanslag</kbd> <kbd>E</kbd></td><td>Använd föremål</td></tr>
+              <tr><td><kbd>↓</kbd> + <kbd>Mellanslag</kbd></td><td>Kasta/skjut åt andra hållet</td></tr>
+              <tr><td><kbd>Esc</kbd> <kbd>P</kbd></td><td>Paus</td></tr>
+              <tr><td><kbd>M</kbd></td><td>Musik av/på</td></tr>
+            </table>
+            <p class="small">Handkontroll: spak eller styrkors styr, A/RT gasar, X/LT bromsar, RB driftar och B/LB använder föremål.</p>
+            <h3>Tips</h3>
+            <ul class="tips">
+              <li><b>Drift:</b> gnistorna går från gul till röd till grön. Ju längre du håller driften, desto längre turbo får du.</li>
+              <li><b>Startturbo:</b> gasa precis innan "KÖR!". Gasar du för tidigt stannar motorn.</li>
+              <li><b>Boostplattor</b> ger fart. Gräs, snö och lera bromsar, och isen är hal.</li>
+              <li>På <b>Kometkurvan</b> saknas räcke på vissa ställen, så du kan ramla av.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Föremål</h3>
+            <ul class="item-list" id="help-items"></ul>
+          </div>
+        </div>
+        <div class="actions"><button class="btn primary" data-action="back">Tillbaka</button></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Shows a message if the game module never starts (for example offline, so Three.js could not load).
+    setTimeout(function () {
+      if (!window.__gameStarted) {
+        var t = document.getElementById('loading-text');
+        if (t) t.textContent = 'Spelet kunde inte starta. Kontrollera internetanslutningen (Three.js laddas från nätet) och att sidan körs via http://localhost.';
+      }
+    }, 12000);
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

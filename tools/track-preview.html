@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Banförhandsvisning</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #16123a; color: #fff; font: 14px system-ui, sans-serif; }
+    h1 { font-size: 20px; }
+    .tracks { display: flex; flex-wrap: wrap; gap: 16px; }
+    figure { margin: 0; background: #221c55; border-radius: 12px; padding: 10px; }
+    figcaption { margin-top: 6px; color: #c7c2ee; line-height: 1.5; }
+    canvas { display: block; background: #1b3a22; border-radius: 8px; }
+    .legend span { display: inline-block; margin-right: 12px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <h1>Banorna ovanifrån</h1>
+  <p class="legend">
+    <span><i style="background:#ffffff"></i>start</span>
+    <span><i style="background:#ffd23f"></i>tassboxar</span>
+    <span><i style="background:#ff9a3c"></i>boost</span>
+    <span><i style="background:#c08848"></i>hopp</span>
+    <span><i style="background:#111"></i>lucka</span>
+    <span><i style="background:#9fe8ff"></i>is</span>
+    <span><i style="background:#5a3b1e"></i>lera</span>
+    <span><i style="background:#e33"></i>kant utan räcke</span>
+    <span><i style="background:#ff4fd8"></i>rekvisita</span>
+  </p>
+  <div class="tracks" id="tracks"></div>
+  <script type="module">
+    import { Track } from '../js/core/track.js';
+    import { TRACKS } from '../js/data/tracks.js';
+
+    for (const def of TRACKS) {
+      const t = new Track(def);
+      const st = t.stats();
+      let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+      for (let i = 0; i < t.n; i++) {
+        minX = Math.min(minX, t.x[i]); maxX = Math.max(maxX, t.x[i]);
+        minZ = Math.min(minZ, t.z[i]); maxZ = Math.max(maxZ, t.z[i]);
+      }
+      const scale = 1.4;
+      const pad = 30;
+      const c = document.createElement('canvas');
+      c.width = (maxX - minX + pad * 2) * scale;
+      c.height = (maxZ - minZ + pad * 2) * scale;
+      const g = c.getContext('2d');
+      const px = (x, z) => [(x - minX + pad) * scale, (z - minZ + pad) * scale];
+      const dot = (x, z, r, col) => { const [a, b] = px(x, z); g.fillStyle = col; g.beginPath(); g.arc(a, b, r * scale, 0, Math.PI * 2); g.fill(); };
+      for (let i = 0; i < t.n; i++) {
+        for (const side of [-1, 1]) {
+          const isVoid = side < 0 ? t.voidL[i] : t.voidR[i];
+          const off = isVoid ? t.hw[i] + 1.2 : side < 0 ? t.wallL[i] : t.wallR[i];
+          dot(t.x[i] + t.nx[i] * off * side, t.z[i] + t.nz[i] * off * side, 0.7, isVoid ? '#e33' : '#ccc');
+        }
+        for (let lat = -t.hw[i]; lat <= t.hw[i]; lat += 1) {
+          const s = t.s[i];
+          if (t.inGap(s)) { dot(t.x[i] + t.nx[i] * lat, t.z[i] + t.nz[i] * lat, 0.7, '#111'); continue; }
+          let col = `hsl(250, 15%, ${35 + t.y[i] * 2.5}%)`;
+          const surf = t.surfaceAt(s, lat, t.hw[i]);
+          if (surf === 'ice') col = '#9fe8ff';
+          if (surf === 'mud') col = '#5a3b1e';
+          if (t.onBoostPad(s, lat)) col = '#ff9a3c';
+          if (t.rampHeight(s, lat) > 0) col = '#c08848';
+          dot(t.x[i] + t.nx[i] * lat, t.z[i] + t.nz[i] * lat, 0.8, col);
+        }
+      }
+      for (const row of t.itemRows) for (const lat of row.lats) { const p = t.pointAt(row.s, lat); dot(p.x, p.z, 1.3, '#ffd23f'); }
+      for (const pr of t.props) { const p = t.pointAt(pr.s0, 0); dot(p.x, p.z, 3, '#ff4fd8'); }
+      for (let lat = -t.hw[0]; lat <= t.hw[0]; lat += 0.5) { const p = t.pointAt(0, lat); dot(p.x, p.z, 0.8, '#fff'); }
+      for (let s = 25; s < t.length; s += 50) { const p = t.pointAt(s, 0); const q = t.pointAt(s + 5, 0); dot(p.x, p.z, 1.2, '#f55'); dot(q.x, q.z, 0.8, '#fff'); }
+      const fig = document.createElement('figure');
+      fig.appendChild(c);
+      const cap = document.createElement('figcaption');
+      cap.innerHTML = `<b>${def.name}</b> (${def.id}) – längd ${st.length.toFixed(0)}, minsta radie ${st.minRadius.toFixed(0)}, ` +
+        `stängningsfel ${st.closureError.toFixed(2)}, överlapp ${st.overlaps.length}`;
+      fig.appendChild(cap);
+      document.getElementById('tracks').appendChild(fig);
+    }
+  </script>
+</body>
+</html>

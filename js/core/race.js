@@ -17,9 +17,10 @@ export class Race {
    * entrants: [{ character, vehicle, isPlayer, entrant? }] in grid order (index 0 = pole).
    * demo: an endless race with only NPCs (menu background).
    */
-  constructor({ track, trackDef, entrants, difficulty = 'medium', seed = 1, laps, demo = false }) {
+  constructor({ track, trackDef, entrants, difficulty = 'medium', seed = 1, laps, demo = false, autopilot = false }) {
     this.track = track ?? new Track(trackDef);
     this.demo = demo;
+    this.autopilot = autopilot;
     this.laps = demo ? Infinity : laps ?? this.track.laps;
     this.difficulty = difficulty;
     this.diff = CONFIG.difficulties[difficulty] ?? CONFIG.difficulties.medium;
@@ -137,7 +138,7 @@ export class Race {
     const track = this.track;
     for (const k of this.karts) {
       const ai = this.ai.get(k);
-      const autopilot = !k.isPlayer || k.finished;
+      const autopilot = !k.isPlayer || k.finished || this.autopilot;
       const input = autopilot ? aiInput(k, ai, this, dt) : playerInput;
       if (k.finished) k.speedMul = 0.85;
       else if (!k.isPlayer) k.speedMul = this._npcSpeed(k, ai);

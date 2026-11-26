@@ -50,7 +50,7 @@ plocka upp, skjuta och kasta, ljudeffekter, musik och en startmeny.
 ### Banor (i Grand Prix-ordning)
 | # | Bana | Tema | Speciellt |
 |---|---|---|---|
-| 1 | Djungelleden | Djungel | Bro över floden, lerpölar, hopp över en ravin och tempelruiner |
+| 1 | Djungelleden | Djungel | Bro över floden, lerpölar, ett hopp, tempelruiner och en sjö i mitten |
 | 2 | Norrskensfjället | Snöigt fjäll på natten med norrsken (mitt val) | Hala isfläckar, istunnel och slalombacke |
 | 3 | Kometkurvan | Rymden | Banan är en åtta med bro, kanter utan räcke (man kan ramla av), hopp över en lucka och lägre gravitation |
 
@@ -126,8 +126,14 @@ tools/track-preview.html  Banorna ritade ovanifrån (utvecklingsverktyg)
 ```
 
 ## Steg
-1. PLAN.md, README och projektstruktur
-2. Spellogik med tester: bana, fysik, AI, föremål, race och Grand Prix
-3. 3D: banor, djur, fordon, effekter och kamera
-4. Menyer, HUD, ljud och musik
-5. Test i webbläsaren, balansering och push till GitHub
+1. PLAN.md, README och projektstruktur ✅
+2. Spellogik med tester: bana, fysik, AI, föremål, race och Grand Prix ✅
+3. 3D: banor, djur, fordon, effekter och kamera ✅
+4. Menyer, HUD, ljud och musik ✅
+5. Test i webbläsaren, balansering och push till GitHub ✅
+
+## Möjliga nästa steg
+- **Två spelare** på delad skärm.
+- **Pekskärmsstyrning** för mobil och surfplatta.
+- **Fler banor**, till exempel en vulkan eller ett korallrev. Varje bana är bara en lista med raksträckor och kurvor i `js/data/tracks.js`.
+- **Spökbil** som kör ditt bästa varv i tidskörning.

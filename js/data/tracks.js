@@ -39,7 +39,7 @@ export const TRACKS = [
       { t: 50, r: 50, mud: [{ at: 0.4, len: 18, lat: 5, w: 3.5 }] },
       { s: 30 },
       { t: 90, r: 34, mud: [{ at: 0.15, len: 28, lat: -6, w: 3.5 }] },
-      { s: 70, y: 0, ramp: { at: 0.45, len: 12, h: 2.6 }, prop: { type: 'creek', at: 0.7 } },
+      { s: 70, y: 0, ramp: { at: 0.45, len: 12, h: 2.6 } },
       { t: 90, r: 40, items: 0.5 },
       { close: true },
     ],

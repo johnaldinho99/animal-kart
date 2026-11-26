@@ -11,3 +11,5 @@ Instruktioner för Claude Code i det här repot.
 - Banorna beskrivs i `js/data/tracks.js` som raksträckor och kurvor. Kontrollera nya banor med `tools/track-preview.html` och `npm test`.
 - Kör `npm test` efter ändringar i `js/core/`, `js/config.js` eller `js/data/`, och lägg till tester för nya regler.
 - Kör lokalt med `python -m http.server 8000`.
+- Felsökning via URL:en: `?quick=<bana>` startar ett race direkt, `?gp` startar ett Grand Prix, `?autopilot` låter AI:n köra din bil och `?speed=N` kör simuleringen N gånger snabbare. `window.__game` ger åtkomst till state och renderer, och `renderer.debugCam = { pos, look }` låser kameran.
+- Prestanda: rörliga delar i modellerna markeras med `live()` i `js/render/models.js`. Resten slås ihop per material (`mergeStatic`) för att hålla nere antalet draw calls.
