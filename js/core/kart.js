@@ -5,7 +5,7 @@
 // Steering rotates the heading; positive steer turns right (heading decreases).
 
 import { CONFIG, physicsParams } from '../config.js';
-import { clamp, approach, wrapAngle } from './math.js';
+import { clamp, approach, wrapAngle, headingOf } from './math.js';
 
 const P = CONFIG.physics;
 
@@ -38,7 +38,9 @@ export function createKart({ id = 0, character, vehicle, isPlayer = false }) {
     shieldTime: 0,
     invulnTime: 0,
     falling: 0, fallS: 0,
-    item: null, itemUses: 0, roulette: 0, pendingItem: null,
+    item: null, itemUses: 0, itemTimer: 0, roulette: 0, pendingItem: null,
+    cometTime: 0, cometS: null, cometLat: 0, wobble: 0, onJumpPad: false,
+    catchUp: 0, gapToLeader: 0, overtakeCooldown: 0,
     surface: 'road', onPad: false,
     wrongWayTime: 0, wrongWay: false,
     stuckTime: 0,
@@ -78,12 +80,17 @@ export function cancelDrift(k) {
   k.drift.tier = 0;
 }
 
+/** True while the three orbiting coconuts can still block a hit. */
+function hasOrbit(k) {
+  return k.item === 'coconut3' && k.itemUses > 0 && k.roulette <= 0;
+}
+
 /**
- * Applies an item hit. Returns true if it had an effect.
- * kind: 'banana' | 'coconut' | 'bee' | 'tornado' | 'honey'
+ * Applies a hit from an item or obstacle. Returns true if it had an effect.
+ * kind: 'banana' | 'coconut' | 'bee' | 'tornado' | 'honey' | 'roar' | 'comet' | 'roller'
  */
 export function hitKart(k, kind, events, attacker = null) {
-  if (k.falling > 0 || k.finished && kind !== 'honey') return false;
+  if (k.falling > 0 || k.cometTime > 0 || (k.finished && kind !== 'honey')) return false;
   const I = CONFIG.items;
   if (kind === 'honey') {
     if (k.slowTime <= 0) {
@@ -104,15 +111,26 @@ export function hitKart(k, kind, events, attacker = null) {
     events.push({ type: 'shieldPop', kart: k });
     return false;
   }
-  const spin = kind === 'tornado' ? I.tornado.spinTime : I.spinTime;
+  if ((kind === 'banana' || kind === 'coconut' || kind === 'bee') && hasOrbit(k)) {
+    k.itemUses -= 1;
+    if (k.itemUses <= 0) {
+      k.item = null;
+      k.itemUses = 0;
+    }
+    k.invulnTime = 0.3;
+    events.push({ type: 'orbitBlock', kart: k });
+    return false;
+  }
+  const spin = kind === 'tornado' ? I.tornado.spinTime : kind === 'comet' ? I.spinTime * 1.3 : I.spinTime;
   k.spinTime = spin;
   k.spinTotal = spin;
   k.vx *= I.spinKeep;
   k.vz *= I.spinKeep;
   k.boostTime = 0;
   cancelDrift(k);
-  if (kind === 'tornado') {
-    k.vy = I.tornado.launch;
+  const launch = kind === 'tornado' ? I.tornado.launch : kind === 'comet' ? 8 : kind === 'roller' ? 5 : 0;
+  if (launch) {
+    k.vy = launch;
     k.grounded = false;
   }
   k.invulnTime = spin + I.hitInvuln * 0.5;
@@ -155,8 +173,86 @@ export function respawn(k, track, events) {
   k.spinTime = 0;
   k.boostTime = 0;
   k.slowTime = 0;
+  k.cometTime = 0;
+  k.cometS = null;
   k.invulnTime = P.respawnInvuln;
   events.push({ type: 'respawn', kart: k });
+}
+
+// ---- the comet -----------------------------------------------------------------------
+
+/** No dropping out of comet mode over a hole: the kart would just fall in. */
+function cometUnsafe(track, s) {
+  for (const g of track.gaps) {
+    const d = track.deltaS(s, g.s0);
+    if (track.inSpan(s, g) || (d >= 0 && d < 30)) return true;
+  }
+  return false;
+}
+
+/** The comet keeps to the middle but swerves around solid bumpers. */
+function cometLane(track, s, hw) {
+  let want = 0;
+  for (const h of track.hazards) {
+    if (h.type !== 'bumper') continue;
+    const d = track.deltaS(s, h.s);
+    if (d < -4 || d > 40) continue;
+    const r = (h.r ?? CONFIG.hazards.bumper.radius) + P.kartRadius + 1.2;
+    if (Math.abs(want - h.lat) < r) want = h.lat + (h.lat > 0 ? -r : r);
+  }
+  return clamp(want, -hw * 0.8, hw * 0.8);
+}
+
+/**
+ * While the comet lasts the kart flies along the track on its own, ignoring the input.
+ * It keeps its own arc length (cometS) instead of re-projecting every step, so ramps
+ * and slopes can never hold it back.
+ */
+function stepComet(k, track, dt, events) {
+  const C = CONFIG.items.comet;
+  if (k.cometS == null) {
+    k.cometS = k.s;
+    k.cometLat = k.lateral;
+  }
+  k.cometTime -= dt;
+  if (k.cometTime <= 0 && cometUnsafe(track, k.cometS)) k.cometTime = dt;
+  const top = k.params.topSpeed * C.speedMul;
+  k.speed = Math.min(top, Math.max(k.speed, 12) + C.accel * dt);
+  const s = k.cometS + k.speed * dt;
+  const f = track.frameAt(s);
+  k.cometLat = approach(k.cometLat, cometLane(track, s, f.hw), 10 * dt);
+  const lat = k.cometLat;
+  const x = f.x + f.nx * lat;
+  const z = f.z + f.nz * lat;
+  k.vx = (x - k.x) / dt;
+  k.vz = (z - k.z) / dt;
+  k.heading = headingOf(k.vx, k.vz);
+  k.x = x;
+  k.z = z;
+  k.y = f.y + track.rampHeight(s, lat);
+  k.vy = 0;
+  k.grounded = true;
+  k.airTime = 0;
+  k.spinTime = 0;
+  k.slowTime = 0;
+  k.throttle = 1;
+  k.steer = 0;
+  cancelDrift(k);
+  k.distance += track.deltaS(k.s, s);
+  k.cometS = track.wrapS(s);
+  k.s = k.cometS;
+  k.lateral = lat;
+  k.trackIdx = f.i;
+  k.surface = 'road';
+  k.wrongWayTime = 0;
+  k.wrongWay = false;
+  if (k.cometTime <= 0) {
+    k.cometTime = 0;
+    k.cometS = null;
+    k.invulnTime = Math.max(k.invulnTime, 0.8);
+    giveBoost(k, 0.7, CONFIG.boost.power);
+    events.push({ type: 'cometEnd', kart: k });
+  }
 }
 
 function surfaceTopSpeed(k, surface) {
@@ -183,7 +279,13 @@ export function stepKart(k, input, track, dt, events) {
   k.spinTime = Math.max(0, k.spinTime - dt);
   k.hop = Math.max(0, k.hop - dt);
   k.floodTime = Math.max(0, k.floodTime - dt);
+  k.wobble = Math.max(0, k.wobble - dt);
   const gravity = P.gravity * track.gravityMul;
+
+  if (k.cometTime > 0 && k.falling <= 0) {
+    stepComet(k, track, dt, events);
+    return;
+  }
 
   if (k.falling > 0) {
     k.falling += dt;
@@ -364,10 +466,22 @@ export function stepKart(k, input, track, dt, events) {
   // ---- boost pads ----
   const onPad = k.grounded && track.onBoostPad(p.s, p.lateral);
   if (onPad) {
-    giveBoost(k, CONFIG.boost.padTime, CONFIG.boost.padPower);
+    giveBoost(k, CONFIG.boost.padTime * (1 + CONFIG.items.catchUp.pad * k.catchUp), CONFIG.boost.padPower);
     if (!k.onPad) events.push({ type: 'boostPad', kart: k });
   }
   k.onPad = onPad;
+
+  // ---- jump pads ----
+  const jp = k.grounded ? track.jumpPadAt(p.s, p.lateral) : null;
+  if (jp && !k.onJumpPad) {
+    const J = CONFIG.hazards.jumper;
+    k.vy = jp.launch ?? J.launch;
+    k.grounded = false;
+    k.airTime = 0;
+    giveBoost(k, J.boost, CONFIG.boost.padPower);
+    events.push({ type: 'jumpPad', kart: k, pad: jp });
+  }
+  k.onJumpPad = !!jp;
 
   // ---- progress along the track ----
   k.distance += track.deltaS(k.s, p.s);
@@ -384,7 +498,7 @@ export function stepKart(k, input, track, dt, events) {
 
 /** Pushes two overlapping karts apart; heavier karts move less. */
 export function collideKarts(a, b, events) {
-  if (a.falling > 0 || b.falling > 0) return;
+  if (a.falling > 0 || b.falling > 0 || a.cometTime > 0 || b.cometTime > 0) return;
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const rr = P.kartRadius * 2;

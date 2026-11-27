@@ -252,16 +252,33 @@ export class Track {
     this.ramps = [];
     this.gaps = [];
     this.props = [];
+    this.hazards = [];
+    this.jumpPads = [];
     const span = (i, f, fallbackLen) => {
       const s0 = norm(segS(i, f.at ?? 0));
       const len = f.len ?? fallbackLen ?? this.segEnd[i] - this.segStart[i];
       return { s0, s1: norm(s0 + len), len };
     };
     def.path.forEach((seg, i) => {
+      // Obstacles: rollers cross the road, blocks break, bumpers bounce you away.
+      for (const h of asArray(seg.roller)) {
+        this.hazards.push({ type: 'roller', s: norm(segS(i, h.at ?? 0.5)), period: h.period ?? null, phase: h.phase ?? 0, amp: h.amp ?? null });
+      }
+      for (const type of ['block', 'bumper']) {
+        for (const h of asArray(seg[type])) {
+          this.hazards.push({ type, s: norm(segS(i, h.at ?? 0.5)), lat: h.lat ?? 0, r: h.r ?? null });
+        }
+      }
+      for (const j of asArray(seg.jumper)) {
+        const sp = span(i, j, 5);
+        const lat = j.lat ?? 0;
+        const w = j.w ?? 2.6;
+        this.jumpPads.push({ ...sp, lat, lat0: lat - w, lat1: lat + w, launch: j.launch ?? null });
+      }
       for (const at of asArray(seg.items)) {
         const s = norm(segS(i, at));
         const hw = this.frameAt(s).hw;
-        const count = def.itemBoxes ?? 4;
+        const count = def.itemBoxes ?? 5;
         const lats = [];
         for (let k = 0; k < count; k++) lats.push(lerp(-hw * 0.62, hw * 0.62, count === 1 ? 0.5 : k / (count - 1)));
         this.itemRows.push({ s, lats });
@@ -438,6 +455,14 @@ export class Track {
       if (lateral >= b.lat0 && lateral <= b.lat1 && this.inSpan(s, b)) return true;
     }
     return false;
+  }
+
+  /** The jump pad under (s, lateral), or null. */
+  jumpPadAt(s, lateral) {
+    for (const j of this.jumpPads) {
+      if (lateral >= j.lat0 && lateral <= j.lat1 && this.inSpan(s, j)) return j;
+    }
+    return null;
   }
 
   rampHeight(s, lateral) {

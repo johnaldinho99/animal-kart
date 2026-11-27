@@ -2,21 +2,39 @@
 
 import { CONFIG, ITEM_INFO } from '../config.js';
 import { clamp, weightedPick, headingOf, wrapAngle } from './math.js';
-import { hitKart, giveBoost } from './kart.js';
+import { hitKart, giveBoost, cancelDrift } from './kart.js';
 
 const I = CONFIG.items;
 const KART_R = CONFIG.physics.kartRadius;
 
-/** Picks an item for a racer at `rank` (1 = leader) out of `racers`. */
-export function rollItem(rank, racers, rng) {
-  const frac = rank / racers;
-  const table = I.odds.find((o) => frac <= o.upTo) ?? I.odds[I.odds.length - 1];
-  return weightedPick(table.weights, rng);
+/**
+ * How much help a racer needs: 0 for the leader, 1 for last place. Being far behind
+ * the leader counts too, so a big gap gives better items even in the middle of the pack.
+ */
+export function itemNeed(rank, racers, gap = 0) {
+  const rankPart = racers > 1 ? (rank - 1) / (racers - 1) : 0;
+  const cu = I.catchUp;
+  return clamp(rankPart + cu.gapWeight * clamp(gap / cu.gapScale, 0, 1), 0, 1);
 }
+
+/** Picks an item for a racer at `rank` (1 = leader) out of `racers`. */
+export function rollItem(rank, racers, rng, { gap = 0, exclude = null } = {}) {
+  const need = itemNeed(rank, racers, gap);
+  const table = I.odds.find((o) => need <= o.upTo) ?? I.odds[I.odds.length - 1];
+  let weights = table.weights;
+  if (exclude?.length) {
+    weights = Object.fromEntries(Object.entries(weights).filter(([k]) => !exclude.includes(k)));
+  }
+  return weightedPick(weights, rng);
+}
+
+/** Multiplier for item boosts: the further back, the longer they last. */
+export const boostScale = (k) => 1 + I.catchUp.boost * k.catchUp;
 
 export function giveItem(k, type) {
   k.item = type;
   k.itemUses = ITEM_INFO[type]?.uses ?? 1;
+  k.itemTimer = 0;
   k.pendingItem = null;
   k.roulette = 0;
 }
@@ -30,6 +48,12 @@ export function createBoxes(track) {
     }
   }
   return boxes;
+}
+
+/** Only one comet at a time, and a while between them. */
+function cometBlocked(race) {
+  return race.time < race.cometBlockedUntil
+    || race.karts.some((o) => o.item === 'comet' || o.pendingItem === 'comet' || o.cometTime > 0);
 }
 
 export function updateBoxes(race, dt) {
@@ -57,10 +81,27 @@ export function updateBoxes(race, dt) {
       b.timer = I.boxRespawn;
       race.events.push({ type: 'boxPickup', kart: k, box: b });
       if (!k.item && k.roulette <= 0 && !k.finished) {
-        k.pendingItem = rollItem(k.rank, race.karts.length, race.rng);
+        k.pendingItem = rollItem(k.rank, race.karts.length, race.rng, {
+          gap: k.gapToLeader,
+          exclude: cometBlocked(race) ? ['comet'] : null,
+        });
         k.roulette = k.isPlayer ? I.rouletteTime : 0.4;
         race.events.push({ type: 'roulette', kart: k });
       }
+    }
+  }
+}
+
+/** Timed items (the golden chili) run out on their own. */
+export function updateHeld(race, dt) {
+  for (const k of race.karts) {
+    if (k.itemTimer <= 0) continue;
+    k.itemTimer -= dt;
+    if (k.itemTimer <= 0) {
+      k.itemTimer = 0;
+      k.item = null;
+      k.itemUses = 0;
+      race.events.push({ type: 'itemExpired', kart: k });
     }
   }
 }
@@ -86,36 +127,67 @@ function pinToTrack(track, it) {
   else it.y = ground;
 }
 
-/** Uses the kart's current item. `alt` = the other direction (throw forward / fire backwards). */
-export function useItem(race, k, alt = false) {
+/** Everyone close to `k` spins, nearby items are blown away and `k` gets a little boost. */
+function roar(race, k) {
+  const R = I.roar.radius;
+  for (const o of race.karts) {
+    if (o === k || o.falling > 0) continue;
+    const dx = o.x - k.x;
+    const dz = o.z - k.z;
+    const d = Math.hypot(dx, dz);
+    if (d > R || Math.abs(o.y - k.y) > 5) continue;
+    if (hitKart(o, 'roar', race.events, k)) {
+      o.vx += (dx / (d || 1)) * I.roar.push;
+      o.vz += (dz / (d || 1)) * I.roar.push;
+    }
+  }
+  for (const it of race.items) {
+    if (it.dead || it.type === 'tornado') continue;
+    if (Math.hypot(it.x - k.x, it.z - k.z) > R) continue;
+    it.dead = true;
+    race.events.push({ type: 'itemClash', x: it.x, y: it.y, z: it.z });
+  }
+  giveBoost(k, I.roar.boost, CONFIG.boost.power);
+  race.events.push({ type: 'roar', kart: k, radius: R });
+}
+
+/**
+ * Uses the kart's current item. `back` = throw / fire / drop it behind you
+ * (Z for the player); otherwise it goes forward (Space).
+ */
+export function useItem(race, k, back = false) {
   const type = k.item;
   if (!type || k.roulette > 0) return;
   const { fx, fz } = forward(k);
   const track = race.track;
+  const scale = boostScale(k);
   switch (type) {
     case 'banana':
+    case 'banana3':
     case 'honey': {
-      const cfg = I[type];
-      if (alt) {
+      const kind = type === 'honey' ? 'honey' : 'banana';
+      const cfg = I[kind];
+      if (!back) {
         spawn(race, {
-          type, owner: k, x: k.x + fx * 2.5, y: k.y + 1.2, z: k.z + fz * 2.5,
+          type: kind, owner: k, x: k.x + fx * 2.5, y: k.y + 1.2, z: k.z + fz * 2.5,
           vx: k.vx + fx * I.banana.throwSpeed, vz: k.vz + fz * I.banana.throwSpeed, vy: I.banana.throwUp,
           airborne: true, life: cfg.life, trackIdx: k.trackIdx,
         });
       } else {
         const it = spawn(race, {
-          type, owner: k, x: k.x - fx * cfg.dropBack, y: k.y, z: k.z - fz * cfg.dropBack,
+          type: kind, owner: k, x: k.x - fx * cfg.dropBack, y: k.y, z: k.z - fz * cfg.dropBack,
           airborne: false, life: cfg.life, trackIdx: k.trackIdx,
         });
         pinToTrack(track, it);
       }
       break;
     }
-    case 'coconut': {
-      const dir = alt ? -1 : 1;
+    case 'coconut':
+    case 'coconut3': {
+      const dir = back ? -1 : 1;
       const speed = Math.max(I.coconut.speed, Math.abs(k.speed) + 22);
       spawn(race, {
-        type, owner: k,
+        type: 'coconut', owner: k,
         x: k.x + fx * 2.6 * dir, y: k.y + 0.8, z: k.z + fz * 2.6 * dir,
         vx: fx * speed * dir, vz: fz * speed * dir,
         life: I.coconut.life, bounces: 0, trackIdx: k.trackIdx,
@@ -140,15 +212,31 @@ export function useItem(race, k, alt = false) {
     }
     case 'chili':
     case 'chili3':
-      giveBoost(k, I.chili.time, I.chili.power);
+      giveBoost(k, I.chili.time * scale, I.chili.power + I.catchUp.power * k.catchUp);
+      break;
+    case 'goldchili':
+      if (k.itemTimer <= 0) k.itemTimer = I.goldchili.window * (1 + 0.3 * k.catchUp);
+      giveBoost(k, I.goldchili.time * scale, I.goldchili.power + I.catchUp.power * k.catchUp);
       break;
     case 'shield':
       k.shieldTime = I.shield.time;
       break;
+    case 'roar':
+      roar(race, k);
+      break;
+    case 'comet':
+      k.cometTime = I.comet.time * (1 + 0.25 * k.catchUp);
+      k.spinTime = 0;
+      k.slowTime = 0;
+      k.invulnTime = 0;
+      cancelDrift(k);
+      race.cometBlockedUntil = race.time + k.cometTime + I.comet.blockFor;
+      break;
     default:
       break;
   }
-  race.events.push({ type: 'useItem', kart: k, item: type });
+  race.events.push({ type: 'useItem', kart: k, item: type, back });
+  if (ITEM_INFO[type]?.timed) return; // runs out by time (updateHeld)
   k.itemUses -= 1;
   if (k.itemUses <= 0) {
     k.item = null;
@@ -219,6 +307,25 @@ function updateCoconut(race, it, dt) {
       if (it.bounces > I.coconut.bounces) it.dead = true;
     }
   }
+  // Coconuts bounce off solid bumpers too.
+  for (const h of race.hazards) {
+    if (h.type !== 'bumper') continue;
+    const dx = it.x - h.x;
+    const dz = it.z - h.z;
+    const d = Math.hypot(dx, dz);
+    if (d > h.r + I.coconut.radius || d < 1e-3) continue;
+    const nx = dx / d;
+    const nz = dz / d;
+    const vn = it.vx * nx + it.vz * nz;
+    if (vn < 0) {
+      it.vx -= 2 * vn * nx;
+      it.vz -= 2 * vn * nz;
+      it.bounces += 1;
+      race.events.push({ type: 'bounce', item: it });
+    }
+    it.x = h.x + nx * (h.r + I.coconut.radius);
+    it.z = h.z + nz * (h.r + I.coconut.radius);
+  }
 }
 
 function updateBee(race, it, dt) {
@@ -269,6 +376,15 @@ function collides(it, k, radius) {
   return dx * dx + dz * dz < r * r && Math.abs(k.y + 0.6 - it.y) < 2.6;
 }
 
+/** The bee goes off with a bang that knocks over everyone close to where it hit. */
+function beeBlast(race, it, victim) {
+  race.events.push({ type: 'beeBlast', x: it.x, y: it.y, z: it.z });
+  for (const o of race.karts) {
+    if (o === victim || o === it.owner || o.falling > 0) continue;
+    if (Math.hypot(o.x - it.x, o.z - it.z) < I.bee.blast) hitKart(o, 'bee', race.events, it.owner);
+  }
+}
+
 /** Moves all items and resolves hits against karts and other items. */
 export function updateItems(race, dt) {
   const { events } = race;
@@ -289,7 +405,7 @@ export function updateItems(race, dt) {
     for (const k of race.karts) {
       if (k.falling > 0) continue;
       if (it.type === 'honey') {
-        if (it.airborne) continue;
+        if (it.airborne || k.cometTime > 0) continue;
         if (k === it.owner && it.age < 1.5) continue;
         if (collides(it, k, I.honey.radius - KART_R * 0.5)) hitKart(k, 'honey', events, it.owner);
         continue;
@@ -307,6 +423,7 @@ export function updateItems(race, dt) {
       if (!collides(it, k, radius)) continue;
       hitKart(k, it.type, events, it.owner);
       events.push({ type: 'itemHit', item: it, kart: k });
+      if (it.type === 'bee') beeBlast(race, it, k);
       it.dead = true;
       break;
     }
@@ -339,6 +456,55 @@ export function updateItems(race, dt) {
         A.dead = true;
         B.dead = true;
         events.push({ type: 'itemClash', x: (A.x + B.x) / 2, y: (A.y + B.y) / 2, z: (A.z + B.z) / 2 });
+      }
+    }
+  }
+  race.items = race.items.filter((it) => !it.dead);
+}
+
+/**
+ * Special contact rules between karts: a comet knocks over everyone it touches and
+ * clears items out of its way, and the three orbiting coconuts hit karts that come close.
+ */
+export function kartContacts(race) {
+  const { events } = race;
+  for (const k of race.karts) {
+    if (k.falling > 0) continue;
+    if (k.cometTime > 0) {
+      const reach = I.comet.radius + KART_R;
+      for (const o of race.karts) {
+        if (o === k || o.falling > 0 || o.cometTime > 0) continue;
+        const dx = o.x - k.x;
+        const dz = o.z - k.z;
+        const d = Math.hypot(dx, dz);
+        if (d > reach || Math.abs(o.y - k.y) > 3) continue;
+        if (hitKart(o, 'comet', events, k)) {
+          o.vx += (dx / (d || 1)) * 5;
+          o.vz += (dz / (d || 1)) * 5;
+        }
+      }
+      for (const it of race.items) {
+        if (it.dead || it.type === 'tornado') continue;
+        if (Math.hypot(it.x - k.x, it.z - k.z) > reach || Math.abs(it.y - k.y) > 3.5) continue;
+        it.dead = true;
+        events.push({ type: 'itemClash', x: it.x, y: it.y, z: it.z });
+      }
+      continue;
+    }
+    if (k.item !== 'coconut3' || k.itemUses <= 0 || k.roulette > 0) continue;
+    const reach = I.orbit.radius + KART_R;
+    for (const o of race.karts) {
+      if (o === k || o.falling > 0 || o.invulnTime > 0) continue;
+      if (Math.hypot(o.x - k.x, o.z - k.z) > reach || Math.abs(o.y - k.y) > 2) continue;
+      const hadShield = o.shieldTime > 0;
+      if (hitKart(o, 'coconut', events, k) || hadShield) {
+        k.itemUses -= 1;
+        events.push({ type: 'orbitHit', kart: k, other: o });
+        if (k.itemUses <= 0) {
+          k.item = null;
+          k.itemUses = 0;
+          break;
+        }
       }
     }
   }

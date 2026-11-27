@@ -137,3 +137,20 @@ test('laps only count when you drive forwards over the line', () => {
   assert.equal(p.lap, 2);
   assert.equal(race.events.filter((e) => e.type === 'lap').length, lapsBefore);
 });
+
+test('overtakes are reported with who passed whom', () => {
+  const race = new Race({ track: tracks[0], entrants: entrants(), difficulty: 'medium', seed: 3 });
+  const seen = [];
+  let steps = 0;
+  while (race.phase !== 'done' && steps < MAX_STEPS) {
+    race.step(DT, NO_INPUT);
+    for (const e of race.events) if (e.type === 'overtake') seen.push({ ...e, passerRank: e.kart.rank, otherRank: e.other.rank });
+    race.events.length = 0;
+    steps++;
+  }
+  assert.ok(seen.length > 10, `only ${seen.length} overtakes`);
+  for (const e of seen) {
+    assert.notEqual(e.kart, e.other);
+    assert.ok(e.passerRank < e.otherRank);
+  }
+});

@@ -7,7 +7,8 @@ import { CONFIG } from '../config.js';
 import { Track } from './track.js';
 import { createKart, placeKart, stepKart, collideKarts, respawn, giveBoost } from './kart.js';
 import { createAI, aiInput } from './ai.js';
-import { createBoxes, updateBoxes, updateItems, useItem } from './items.js';
+import { createBoxes, updateBoxes, updateItems, updateHeld, useItem, kartContacts, itemNeed } from './items.js';
+import { createHazards, updateHazards } from './hazards.js';
 import { createRng, clamp } from './math.js';
 
 export const NO_INPUT = Object.freeze({ throttle: 0, steer: 0, drift: false, item: false, itemBack: false });
@@ -32,6 +33,9 @@ export class Race {
     this.items = [];
     this.nextItemId = 1;
     this.boxes = createBoxes(this.track);
+    this.hazards = createHazards(this.track);
+    // No comets in the opening seconds, while everyone is still bunched up.
+    this.cometBlockedUntil = CONFIG.items.comet.notBefore;
     this.finishOrder = [];
     this.playerFinishedAt = null;
     this.results = null;
@@ -142,6 +146,7 @@ export class Race {
       const input = autopilot ? aiInput(k, ai, this, dt) : playerInput;
       if (k.finished) k.speedMul = 0.85;
       else if (!k.isPlayer) k.speedMul = this._npcSpeed(k, ai);
+      k.overtakeCooldown = Math.max(0, k.overtakeCooldown - dt);
       if (input.item && k.item && k.roulette <= 0 && k.spinTime <= 0 && k.falling <= 0 && !k.finished) {
         useItem(this, k, !!input.itemBack);
       }
@@ -152,12 +157,15 @@ export class Race {
         ai.stuck = 0;
       }
     }
+    updateHazards(this, dt);
     updateBoxes(this, dt);
+    updateHeld(this, dt);
     updateItems(this, dt);
     const ks = this.karts;
     for (let a = 0; a < ks.length; a++) {
       for (let b = a + 1; b < ks.length; b++) collideKarts(ks[a], ks[b], this.events);
     }
+    kartContacts(this);
     this._progress();
     this._updateRanks();
     this._checkEnd();
@@ -198,9 +206,31 @@ export class Race {
   }
 
   _updateRanks() {
-    this.standings().forEach((k, i) => {
+    const order = this.standings();
+    const prev = new Map(this.karts.map((k) => [k, k.rank]));
+    const lead = Math.max(...this.karts.map((k) => k.distance));
+    const n = this.karts.length;
+    order.forEach((k, i) => {
       k.rank = i + 1;
+      k.gapToLeader = k.finished ? 0 : Math.max(0, lead - k.distance);
+      k.catchUp = k.finished ? 0 : itemNeed(k.rank, n, k.gapToLeader);
     });
+    if (this.phase === 'running' && this.time > 2) this._overtakes(prev);
+  }
+
+  /** Emits an `overtake` event when a kart moves past another one on the road. */
+  _overtakes(prev) {
+    for (const a of this.karts) {
+      if (a.rank >= prev.get(a) || a.finished || a.falling > 0 || a.overtakeCooldown > 0) continue;
+      for (const b of this.karts) {
+        if (b === a || b.finished) continue;
+        const passed = prev.get(b) < prev.get(a) && b.rank > a.rank;
+        if (!passed || Math.abs(a.distance - b.distance) > 25) continue;
+        a.overtakeCooldown = 2.5;
+        this.events.push({ type: 'overtake', kart: a, other: b });
+        break;
+      }
+    }
   }
 
   _checkEnd() {

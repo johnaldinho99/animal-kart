@@ -76,26 +76,43 @@ export const CONFIG = {
   },
 
   items: {
-    boxRespawn: 2.6,
+    boxRespawn: 2.2,
     boxRadius: 2.1,
     rouletteTime: 1.2,
     spinTime: 1.1,
     spinKeep: 0.3,        // share of speed kept when you get hit
-    hitInvuln: 1.3,
+    hitInvuln: 1.8,
     banana: { radius: 1.15, life: 60, throwSpeed: 30, throwUp: 9, dropBack: 2.8 },
-    coconut: { radius: 0.85, speed: 56, life: 5.5, bounces: 5, armTime: 0.3 },
-    bee: { radius: 0.95, speed: 60, life: 11, homeDist: 34, turnRate: 5, height: 1.4 },
-    chili: { time: 1.5, power: 1.42 },
-    shield: { time: 12 },
-    honey: { radius: 2.9, life: 16, slowTime: 1.5, speedMul: 0.42, dropBack: 4 },
-    tornado: { radius: 3.2, speed: 52, life: 8, spinTime: 1.7, launch: 11, sway: 0.65 },
-    // Odds by rank (rank / racers). The leader gets defence, the back gets the big stuff.
+    coconut: { radius: 0.85, speed: 60, life: 6, bounces: 6, armTime: 0.3 },
+    bee: { radius: 0.95, speed: 64, life: 11, homeDist: 34, turnRate: 5, height: 1.4, blast: 5.5 },
+    chili: { time: 1.7, power: 1.45 },
+    goldchili: { window: 7, time: 1.25, power: 1.5 },   // boost as often as you like for `window` s
+    shield: { time: 15 },
+    honey: { radius: 3.2, life: 16, slowTime: 1.6, speedMul: 0.42, dropBack: 4 },
+    tornado: { radius: 3.4, speed: 54, life: 8, spinTime: 1.7, launch: 11, sway: 0.65 },
+    roar: { radius: 12, push: 6, boost: 0.8 },
+    // The comet drives the kart along the track on its own, far faster than anyone else.
+    comet: { time: 6.5, speedMul: 1.75, accel: 70, radius: 2.4, blockFor: 28, notBefore: 25 },
+    orbit: { radius: 2.3 },   // the three coconuts circling your kart
+    // The further back you are (0 = leader, 1 = last and far behind), the better the
+    // items and the longer the boosts.
+    catchUp: { boost: 0.6, power: 0.08, pad: 0.3, gapScale: 320, gapWeight: 0.3 },
     odds: [
-      { upTo: 0.13, weights: { banana: 34, coconut: 24, honey: 20, shield: 16, chili: 6 } },
-      { upTo: 0.38, weights: { banana: 18, coconut: 26, bee: 14, honey: 14, shield: 10, chili: 18 } },
-      { upTo: 0.63, weights: { banana: 8, coconut: 20, bee: 22, honey: 8, shield: 8, chili: 22, chili3: 7, tornado: 5 } },
-      { upTo: 1.01, weights: { coconut: 10, bee: 24, chili: 18, chili3: 22, shield: 6, tornado: 20 } },
+      { upTo: 0.07, weights: { banana: 24, banana3: 10, coconut: 18, honey: 16, shield: 20, coconut3: 8, chili: 4 } },
+      { upTo: 0.3, weights: { banana: 12, banana3: 8, coconut: 20, coconut3: 12, bee: 8, honey: 10, shield: 10, chili: 20 } },
+      { upTo: 0.5, weights: { coconut: 12, coconut3: 16, bee: 14, chili: 18, chili3: 16, roar: 8, tornado: 4, shield: 6, goldchili: 6 } },
+      { upTo: 0.75, weights: { coconut3: 12, bee: 14, chili3: 22, goldchili: 18, roar: 10, tornado: 9, comet: 3, shield: 6 } },
+      { upTo: 0.93, weights: { bee: 12, chili3: 22, goldchili: 26, roar: 10, tornado: 11, comet: 9 } },
+      { upTo: 1.01, weights: { bee: 10, chili3: 20, goldchili: 30, roar: 8, tornado: 10, comet: 18 } },
     ],
+  },
+
+  // Obstacles placed in the track data (js/data/tracks.js).
+  hazards: {
+    roller: { radius: 2.2, period: 5, amp: 0.95 },          // rolls across the road and back
+    block: { radius: 1.3, respawn: 7, speedKeep: 0.7, wobble: 0.5 },   // breaks when you hit it
+    bumper: { radius: 1.6, restitution: 0.8, kick: 10 },   // solid, bounces you away
+    jumper: { launch: 15, boost: 0.6 },                     // launches you into the air
   },
 
   difficulties: {
@@ -113,12 +130,12 @@ export const CONFIG = {
     medium: {
       label: 'Medel',
       desc: 'NPC:erna kör nästan lika fort som du, driftar ibland och slåss om föremålen.',
-      speed: 0.94, accel: 0.96,
+      speed: 0.935, accel: 0.96,
       steerNoise: 0.09, lineSkill: 0.6,
       drift: 0.55, driftTier: 1,
       itemUse: 0.75, reaction: [0.8, 1.9],
       avoid: 0.55, seekBoxes: 0.6,
-      rubber: { behind: 0.08, ahead: 0.04 },
+      rubber: { behind: 0.05, ahead: 0.04 },
       startBoost: 0.45,
     },
     hard: {
@@ -135,15 +152,21 @@ export const CONFIG = {
   },
 };
 
+// `uses` = how many times the item can be used. `timed` items last a while instead.
 export const ITEM_INFO = {
-  banana: { name: 'Bananskal', icon: '🍌', desc: 'Släpps bakom dig, eller kastas framåt med ↓. Den som kör på det snurrar.' },
-  coconut: { name: 'Kokosnöt', icon: '🥥', desc: 'Skjuts rakt fram, eller bakåt med ↓. Studsar mot räcken.' },
-  bee: { name: 'Målsökande humla', icon: '🐝', desc: 'Jagar föraren närmast framför dig.' },
-  chili: { name: 'Turbochili', icon: '🌶️', desc: 'Ger en kort fartökning.' },
+  banana: { name: 'Bananskal', icon: '🍌', desc: 'Kasta framåt med Mellanslag eller släpp bakom dig med Z. Den som kör på det snurrar.' },
+  banana3: { name: 'Tre bananskal', icon: '🍌', desc: 'Tre bananskal som släpar efter din bil. Kasta dem ett i taget.', uses: 3 },
+  coconut: { name: 'Kokosnöt', icon: '🥥', desc: 'Skjuts rakt fram, eller bakåt med Z. Studsar mot räcken.' },
+  coconut3: { name: 'Tre kokosnötter', icon: '🥥', desc: 'Snurrar runt bilen och skyddar dig. Skjut iväg dem en i taget.', uses: 3 },
+  bee: { name: 'Målsökande humla', icon: '🐝', desc: 'Jagar föraren närmast framför dig och smäller till alla runt omkring.' },
+  chili: { name: 'Turbochili', icon: '🌶️', desc: 'Ger en fartökning. Ju längre bak du ligger, desto längre varar den.' },
   chili3: { name: 'Tre turbochili', icon: '🌶️', desc: 'Tre fartökningar att använda när du vill.', uses: 3 },
+  goldchili: { name: 'Guldchili', icon: '🌟', desc: 'I sju sekunder får du turbo varje gång du trycker.', timed: true },
   shield: { name: 'Bubbelsköld', icon: '🫧', desc: 'Skyddar dig mot en träff.' },
-  honey: { name: 'Honungspöl', icon: '🍯', desc: 'Släpps bakom dig och gör alla som kör i den sega.' },
+  honey: { name: 'Honungspöl', icon: '🍯', desc: 'Kastas framåt eller släpps bakom dig. Alla som kör i den blir sega.' },
   tornado: { name: 'Virvelvind', icon: '🌪️', desc: 'Far fram längs banan och kastar omkull alla den träffar.' },
+  roar: { name: 'Djungelvrål', icon: '📣', desc: 'Ett jättevrål som får alla nära dig att snurra.' },
+  comet: { name: 'Kometen', icon: '☄️', desc: 'Du blir en brinnande komet som kör av sig själv i rasande fart och knuffar undan alla. Bara för dem som ligger långt bak.' },
 };
 
 /** Stat bars shown in the menu (values about 1–6). */

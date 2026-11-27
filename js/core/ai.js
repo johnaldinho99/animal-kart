@@ -3,6 +3,7 @@
 
 import { CONFIG } from '../config.js';
 import { clamp, wrapAngle, headingOf, lerp, approach, hashString } from './math.js';
+import { rollerLateral } from './hazards.js';
 
 const roll = (key) => (hashString(key) % 1000) / 1000;
 
@@ -23,6 +24,14 @@ export function createAI(kart, difficulty, rng) {
   };
 }
 
+/** Moves `want` (lane, -1..1) off an obstacle at lane `oLat` with half-width `rf`. */
+function dodge(want, oLat, rf) {
+  if (Math.abs(want - oLat) >= rf) return want;
+  let out = oLat + (want >= oLat ? rf : -rf);
+  if (Math.abs(out) > 0.9) out = oLat + (want >= oLat ? -rf : rf);
+  return out;
+}
+
 function avoidHazards(k, ai, race, want, hw) {
   const track = race.track;
   for (const it of race.items) {
@@ -30,13 +39,21 @@ function avoidHazards(k, ai, race, want, hw) {
     const gap = track.deltaS(k.s, it.s);
     if (gap < 3 || gap > 38) continue;
     if (roll(`${it.id}:${k.id}`) > ai.diff.avoid) continue;
-    const itLat = it.lat / hw;
     const rad = (it.type === 'honey' ? CONFIG.items.honey.radius : CONFIG.items.banana.radius) + 1.9;
-    const rf = rad / hw;
-    if (Math.abs(want - itLat) < rf) {
-      want = itLat + (want >= itLat ? rf : -rf);
-      if (Math.abs(want) > 0.9) want = itLat + (want >= itLat ? -rf : rf);
-    }
+    want = dodge(want, it.lat / hw, rad / hw);
+  }
+  // Obstacles. Solid bumpers are always avoided (bouncing around helps nobody);
+  // blocks and rollers depend on the difficulty.
+  const speed = Math.max(10, k.speed);
+  for (const h of race.hazards) {
+    const gap = track.deltaS(k.s, h.s);
+    if (gap < 1 || gap > 42) continue;
+    if (h.type === 'block' && (!h.active || k.boostTime > 0.3)) continue;
+    const skill = h.type === 'bumper' ? Math.max(0.9, ai.diff.avoid) : ai.diff.avoid;
+    if (roll(`h${h.id}:${k.id}:${k.lap}`) > skill) continue;
+    let lat = h.lat;
+    if (h.type === 'roller') lat = rollerLateral(track, h, race.time + gap / speed);
+    want = dodge(want, lat / hw, (h.r + CONFIG.physics.kartRadius + 1.1) / hw);
   }
   return want;
 }
@@ -76,6 +93,7 @@ function seekBoxes(k, ai, race, want, hw) {
   return best.lat / hw;
 }
 
+/** Returns 'forward', 'back' or null (keep the item for now). */
 function decideItem(k, race, held) {
   const track = race.track;
   const others = race.karts.filter((o) => o !== k && !o.finished && o.falling <= 0);
@@ -89,24 +107,38 @@ function decideItem(k, race, held) {
     if (g < 6 || g > 60) return false;
     return Math.abs(wrapAngle(headingOf(o.x - k.x, o.z - k.z) - k.heading)) < 0.22;
   });
+  const near = others.filter((o) => Math.hypot(o.x - k.x, o.z - k.z) < CONFIG.items.roar.radius * 0.8).length;
   const threatened = race.items.some((it) => it.type === 'bee' && it.target === k);
+  const straight = track.curvatureAhead(k.s, 35).maxAbs < 1 / 90 || k.surface === 'offroad' || k.surface === 'mud';
   switch (k.item) {
     case 'banana':
+    case 'banana3':
     case 'honey':
-      return behindClose || held > 7 ? 'normal' : null;
+      if (behindClose) return 'back';
+      if (aheadInSight && held > 1.5) return 'forward';
+      return held > 7 ? 'back' : null;
     case 'coconut':
-      if (aheadInSight) return 'normal';
-      if (behindClose) return 'alt';
-      return held > 10 ? 'normal' : null;
+      if (aheadInSight) return 'forward';
+      if (behindClose) return 'back';
+      return held > 10 ? 'forward' : null;
+    case 'coconut3':
+      if (aheadInSight) return 'forward';
+      if (behindClose && held > 4) return 'back';
+      return held > 14 ? 'forward' : null;
     case 'bee':
     case 'tornado':
-      return k.rank > 1 || held > 6 ? 'normal' : null;
+      return k.rank > 1 || held > 6 ? 'forward' : null;
     case 'chili':
     case 'chili3':
-      return track.curvatureAhead(k.s, 35).maxAbs < 1 / 90 || k.surface === 'offroad' || k.surface === 'mud'
-        ? 'normal' : null;
+      return straight ? 'forward' : null;
+    case 'goldchili':
+      return (straight || held > 3) && k.boostTime < 0.25 ? 'forward' : null;
     case 'shield':
-      return threatened || held > 2.5 ? 'normal' : null;
+      return threatened || held > 2.5 ? 'forward' : null;
+    case 'roar':
+      return near > 0 || threatened || held > 10 ? 'forward' : null;
+    case 'comet':
+      return 'forward';
     default:
       return null;
   }
@@ -134,7 +166,8 @@ export function aiInput(k, ai, race, dt) {
   want = seekBoxes(k, ai, race, want, f.hw);
   want = avoidTraffic(k, race, want, f.hw);
   want = avoidHazards(k, ai, race, want, f.hw);
-  want = clamp(want, -0.85, 0.85);
+  // Keep further in from edges without a railing.
+  want = clamp(want, track.voidL[f.i] ? -0.68 : -0.85, track.voidR[f.i] ? 0.68 : 0.85);
   ai.lane = approach(ai.lane, want, dt * 1.4);
 
   const lat = ai.lane * f.hw;
@@ -188,9 +221,9 @@ export function aiInput(k, ai, race, dt) {
     if (ai.itemClock >= ai.itemWait) {
       const decision = decideItem(k, race, ai.itemClock);
       if (decision) {
-        if (ai.rng() < d.itemUse) {
+        if (ai.rng() < d.itemUse || k.item === 'comet') {
           input.item = true;
-          input.itemBack = decision === 'alt';
+          input.itemBack = decision === 'back';
         }
         ai.itemClock = 0;
         ai.itemWait = null;
