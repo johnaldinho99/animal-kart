@@ -3,7 +3,8 @@
 const KEY = 'vilda-varvet-v1';
 
 const DEFAULTS = {
-  settings: { sfx: true, music: true, volume: 0.8, autoGas: false },
+  // Volumes are 0..1. quality: 0 = low, 1 = medium, 2 = high.
+  settings: { musicVolume: 0.6, sfxVolume: 0.8, autoGas: false, quality: 2 },
   records: {},
   trophies: {},
   last: { character: 'pingvinhaj', vehicle: 'kart', difficulty: 'medium', track: 'jungle' },
@@ -16,6 +17,14 @@ export function loadSave() {
     if (raw) {
       const saved = JSON.parse(raw);
       Object.assign(data.settings, saved.settings);
+      // Older saves had on/off switches instead of volumes.
+      if (saved.settings && saved.settings.musicVolume == null && 'music' in saved.settings) {
+        data.settings.musicVolume = saved.settings.music ? 0.6 : 0;
+        data.settings.sfxVolume = saved.settings.sfx === false ? 0 : 0.8;
+      }
+      delete data.settings.music;
+      delete data.settings.sfx;
+      delete data.settings.volume;
       Object.assign(data.records, saved.records);
       Object.assign(data.trophies, saved.trophies);
       Object.assign(data.last, saved.last);
