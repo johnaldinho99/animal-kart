@@ -6,8 +6,8 @@ const BINDINGS = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
   drift: ['ShiftLeft', 'ShiftRight', 'KeyK'],
-  item: ['Space', 'KeyE', 'KeyJ'],
-  itemAlt: ['KeyQ'],
+  item: ['Space'],        // use / throw forward
+  itemBack: ['KeyZ'],     // throw / fire / drop behind you
   pause: ['Escape', 'KeyP'],
   music: ['KeyM'],
 };
@@ -104,14 +104,15 @@ export class Input {
     let throttle = gas ? 1 : 0;
     if (this.autoGas && !brake) throttle = 1;
     if (brake) throttle = gas && !this.autoGas ? 0 : -1;
-    const alt = this._keyPressed('itemAlt') || this._btnPressed(3);
-    const item = this._keyPressed('item') || this._btnPressed(1) || this._btnPressed(4) || alt;
+    // Gamepad: B or LB = forward, Y = backwards.
+    const back = this._keyPressed('itemBack') || this._btnPressed(3);
+    const item = this._keyPressed('item') || this._btnPressed(1) || this._btnPressed(4) || back;
     return {
       throttle,
       steer,
       drift: this._key('drift') || this._btn(5),
       item,
-      itemBack: item && (alt || brake),
+      itemBack: back,
     };
   }
 

@@ -79,6 +79,16 @@ export class Screens {
     return undefined;
   }
 
+  /** Steps a slider (also works for the synthetic key events sent by the gamepad). */
+  _nudge(input, dir) {
+    const step = Number(input.step) || 1;
+    const v = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + dir * step));
+    if (v === Number(input.value)) return;
+    input.value = String(v);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    this.audio.play('menuMove');
+  }
+
   _onKey(e) {
     if (!this.current) return;
     const active = document.activeElement;
@@ -96,15 +106,15 @@ export class Screens {
         break;
       case 'ArrowLeft':
       case 'KeyA':
-        if (isRange) return;
         e.preventDefault();
-        this._move('left');
+        if (isRange) this._nudge(active, -1);
+        else this._move('left');
         break;
       case 'ArrowRight':
       case 'KeyD':
-        if (isRange) return;
         e.preventDefault();
-        this._move('right');
+        if (isRange) this._nudge(active, 1);
+        else this._move('right');
         break;
       case 'Enter':
       case 'NumpadEnter':

@@ -1,6 +1,6 @@
 // The in-race HUD: position, lap, time, item slot, standings and the minimap.
 
-import { ITEM_INFO } from '../config.js';
+import { CONFIG, ITEM_INFO } from '../config.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -81,7 +81,7 @@ export class Hud {
     this.mapBase = document.createElement('canvas');
     this.mapBase.width = this.map.width;
     this.mapBase.height = this.map.height;
-    this.icons = Object.values(ITEM_INFO).map((i) => i.icon);
+    this.icons = [...new Set(Object.values(ITEM_INFO).map((i) => i.icon))];
   }
 
   show(race) {
@@ -160,7 +160,13 @@ export class Hud {
       }
       this.lastItem = p.item;
     }
-    this.count.textContent = p.item === 'chili3' && p.itemUses > 1 ? `×${p.itemUses}` : '';
+    const multi = ITEM_INFO[p.item]?.uses > 1;
+    this.count.textContent = multi && p.itemUses > 1 && p.roulette <= 0 ? `×${p.itemUses}` : '';
+    // The golden chili shows how much of its time is left as a ring around the slot.
+    const timed = p.item && ITEM_INFO[p.item]?.timed && p.itemTimer > 0;
+    this.item.classList.toggle('timed', !!timed);
+    if (timed) this.item.style.setProperty('--left', String(p.itemTimer / CONFIG.items.goldchili.window));
+    this.item.parentElement.classList.toggle('comet', p.cometTime > 0);
 
     if (p.wrongWay && !p.finished) {
       if (!this.wrongShown) {
@@ -194,6 +200,7 @@ export class Hud {
     g.drawImage(this.mapBase, 0, 0);
     for (const it of race.items) {
       if (it.type === 'bee' || it.type === 'tornado' || it.type === 'coconut') {
+        // Moving threats on the minimap.
         g.fillStyle = it.type === 'bee' ? '#ffd23f' : it.type === 'tornado' ? '#dfe6ff' : '#8b5a2b';
         g.beginPath();
         g.arc(tx(it.x), tz(it.z), 3, 0, Math.PI * 2);
@@ -203,6 +210,12 @@ export class Hud {
     const karts = [...race.karts].sort((a, b) => (a.isPlayer ? 1 : 0) - (b.isPlayer ? 1 : 0));
     for (const k of karts) {
       const r = k.isPlayer ? 7 : 5;
+      if (k.cometTime > 0) {
+        g.beginPath();
+        g.arc(tx(k.x), tz(k.z), r + 5, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255,170,60,0.55)';
+        g.fill();
+      }
       g.beginPath();
       g.arc(tx(k.x), tz(k.z), r, 0, Math.PI * 2);
       g.fillStyle = k.character.kart;

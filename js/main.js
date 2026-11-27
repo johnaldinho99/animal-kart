@@ -38,7 +38,7 @@ const audio = new AudioEngine();
 audio.setSettings(save.settings);
 const input = new Input();
 input.autoGas = save.settings.autoGas;
-const renderer = new GameRenderer($('game'));
+const renderer = new GameRenderer($('game'), { quality: save.settings.quality });
 const hud = new Hud();
 const screens = new Screens(audio);
 const tracks = new Map(TRACKS.map((d) => [d.id, new Track(d)]));
@@ -304,7 +304,20 @@ function launchRace(trackId, entrants) {
 
 // ---- race events -> sound and HUD ---------------------------------------------------------------
 
-const ITEM_SOUND = { banana: 'throw', honey: 'throw', coconut: 'shoot', bee: 'bee', chili: 'boost', chili3: 'boost', shield: 'shield', tornado: 'tornado' };
+const ITEM_SOUND = {
+  banana: 'throw', banana3: 'throw', honey: 'throw', coconut: 'shoot', coconut3: 'shoot', bee: 'bee',
+  chili: 'boost', chili3: 'boost', goldchili: 'goldchili', shield: 'shield', tornado: 'tornado', roar: 'roar', comet: 'comet',
+};
+const BLOCK_SOUND = { jungle: 'blockWood', arctic: 'blockSnow', space: 'blockCrystal' };
+
+/** Distance and stereo position (-1 left … 1 right) of a point, as heard from the player's kart. */
+function heard(p, x, z) {
+  const dx = x - p.x;
+  const dz = z - p.z;
+  const dist = Math.hypot(dx, dz);
+  const right = (dx * -Math.cos(p.heading) + dz * Math.sin(p.heading)) / (dist || 1);
+  return { dist, pan: right * 0.8 };
+}
 
 function handleRaceEvents(race, events) {
   renderer.onEvents(events);
@@ -312,7 +325,9 @@ function handleRaceEvents(race, events) {
   for (const e of events) {
     const k = e.kart;
     const mine = !!k && k === p;
-    const near = !!k && !!p && Math.hypot(k.x - p.x, k.z - p.z) < 45;
+    const where = k && p ? heard(p, k.x, k.z) : { dist: 0, pan: 0 };
+    const near = !!k && !!p && where.dist < 45;
+    const soft = { volume: mine ? 1 : clamp(1 - where.dist / 50, 0.15, 0.6), pan: mine ? 0 : where.pan };
     switch (e.type) {
       case 'countdown':
         audio.play('countdown');
@@ -341,24 +356,42 @@ function handleRaceEvents(race, events) {
         if (mine) audio.play('itemReady');
         break;
       case 'useItem':
-        if (mine || near) audio.play(ITEM_SOUND[e.item], { volume: mine ? 1 : 0.5 });
+        if (mine || near) audio.play(ITEM_SOUND[e.item] ?? 'throw', soft);
+        if (e.item === 'comet') {
+          if (mine) hud.message('☄️ KOMETEN!');
+          else if (p) hud.message(`☄️ ${k.name} är en komet!`, true);
+        }
+        if (mine && e.item === 'goldchili' && k.itemTimer > CONFIG.items.goldchili.window * 0.9) hud.message('🌟 Guldchili! Tryck, tryck!');
         break;
       case 'hit':
         if (mine) audio.play('hit');
-        else if (near) audio.play('hit', { volume: 0.45 });
+        else if (near) audio.play('hit', soft);
         if (e.attacker === p && !mine && p) hud.message(`Träff på ${k.name}!`);
+        break;
+      case 'roar':
+        if (mine) hud.message('📣 VRÅÅÅL!');
+        break;
+      case 'beeBlast':
+        if (p) {
+          const h = heard(p, e.x, e.z);
+          if (h.dist < 50) audio.play('beeBlast', { volume: 0.8, pan: h.pan });
+        }
         break;
       case 'sticky':
         if (mine) audio.play('sticky');
         break;
       case 'shieldPop':
-        if (mine || near) audio.play('shieldPop', { volume: mine ? 1 : 0.5 });
+        if (mine || near) audio.play('shieldPop', soft);
+        break;
+      case 'orbitBlock':
+      case 'orbitHit':
+        if (mine || near) audio.play('orbitBlock', soft);
         break;
       case 'bounce':
-        if (p && Math.hypot(e.item.x - p.x, e.item.z - p.z) < 40) audio.play('bounce', { volume: 0.6 });
+        if (p && heard(p, e.item.x, e.item.z).dist < 40) audio.play('bounce', { volume: 0.6 });
         break;
       case 'itemClash':
-        if (p && Math.hypot(e.x - p.x, e.z - p.z) < 40) audio.play('shieldPop', { volume: 0.5 });
+        if (p && heard(p, e.x, e.z).dist < 40) audio.play('shieldPop', { volume: 0.5 });
         break;
       case 'miniTurbo':
         if (mine) audio.play('miniTurbo');
@@ -369,6 +402,28 @@ function handleRaceEvents(race, events) {
       case 'boostPad':
         if (mine) audio.play('boost', { volume: 0.7 });
         break;
+      case 'jumpPad':
+        if (mine || near) audio.play('jumpPad', soft);
+        break;
+      case 'bumper':
+        if (mine || near) audio.play('bumper', soft);
+        break;
+      case 'blockBreak':
+        if (mine || near) audio.play(BLOCK_SOUND[race.track.theme] ?? 'blockWood', soft);
+        break;
+      case 'cometEnd':
+        if (mine) audio.play('cometEnd');
+        break;
+      case 'overtake': {
+        // Each animal has its own sound when it passes someone.
+        if (!p) break;
+        const involved = k === p || e.other === p;
+        if (involved || where.dist < 30) {
+          audio.voice(k.character.id, { volume: involved ? 1 : 0.45, pan: mine ? 0 : where.pan });
+          if (involved) audio.play('whoosh', { volume: 0.7, pan: mine ? 0 : where.pan });
+        }
+        break;
+      }
       case 'wall':
         if (mine) audio.play('wall', { volume: clamp(e.strength / 20, 0.3, 1) });
         break;
@@ -391,6 +446,7 @@ function handleRaceEvents(race, events) {
         if (mine) {
           if (e.final) {
             audio.play('finalLap');
+            audio.setMusicTempo(1.08);
             hud.message('Sista varvet!');
           } else {
             audio.play('lap');
@@ -401,6 +457,7 @@ function handleRaceEvents(race, events) {
       case 'finish':
         if (mine) {
           audio.play('finish');
+          audio.setMusicTempo(1);
           hud.message(`MÅL! ${placeText(e.place)} plats`);
         }
         break;
@@ -411,6 +468,38 @@ function handleRaceEvents(race, events) {
         break;
     }
   }
+}
+
+/** Engine sound for the player and for the closest opponent. */
+function updateEngineSound(race, inp, dt) {
+  const p = race.player;
+  if (!p) return;
+  audio.updateEngine({
+    speed: p.speed,
+    top: p.params.topSpeed,
+    throttle: race.phase === 'running' ? p.throttle : inp.throttle,
+    boost: p.boostTime > 0,
+    comet: p.cometTime > 0,
+    airborne: !p.grounded,
+    active: !p.finished || race.phase === 'running',
+  }, dt);
+  let best = null;
+  for (const k of race.karts) {
+    if (k === p || k.falling > 0) continue;
+    const h = heard(p, k.x, k.z);
+    if (!best || h.dist < best.h.dist) best = { k, h };
+  }
+  const near = best && best.h.dist < 30 ? {
+    dist: best.h.dist,
+    pan: best.h.pan,
+    speed: best.k.speed,
+    top: best.k.params.topSpeed,
+    throttle: best.k.throttle,
+    boost: best.k.boostTime > 0,
+    comet: best.k.cometTime > 0,
+    airborne: !best.k.grounded,
+  } : null;
+  audio.updateTraffic(near, dt);
 }
 
 // ---- results, Grand Prix and podium ---------------------------------------------------------------
@@ -425,7 +514,7 @@ function showResults() {
   hud.hide();
   audio.stopEngine();
   input.raceActive = false;
-  audio.playMusic('menu');
+  audio.playMusic('podium');
   const results = race.results;
   const me = results.find((r) => r.kart.isPlayer);
   const track = race.track;
@@ -490,6 +579,7 @@ function showPodium() {
     return `<li class="${e.isPlayer ? 'me' : ''}"><b>${s.rank}</b><span class="dot" style="background:${e.character.kart}"></span>${e.character.name}${e.isPlayer ? '<span class="tag">Du</span>' : ''}<span class="pts">${s.points} p</span></li>`;
   }).join('');
   audio.play('finish');
+  audio.playMusic('podium');
   screens.show('podium');
 }
 
@@ -500,6 +590,7 @@ function pause() {
   state.phase = 'paused';
   input.raceActive = false;
   audio.updateEngine({ active: false });
+  audio.updateTraffic(null);
   screens.show('pause');
 }
 
@@ -510,37 +601,63 @@ function resume() {
   last = performance.now();
 }
 
+const QUALITY = ['Låg', 'Mellan', 'Hög'];
+
 function showSettings(returnTo) {
   state.returnTo = returnTo;
-  $('set-sfx').checked = save.settings.sfx;
-  $('set-music').checked = save.settings.music;
-  $('set-volume').value = save.settings.volume;
+  $('set-music').value = Math.round(save.settings.musicVolume * 100);
+  $('set-sfx').value = Math.round(save.settings.sfxVolume * 100);
+  $('set-quality').value = save.settings.quality;
   $('set-autogas').checked = save.settings.autoGas;
-  screens.show('settings');
+  showSettingValues();
+  screens.show('settings', $('set-music'));
 }
 
-function applySettings() {
-  save.settings.sfx = $('set-sfx').checked;
-  save.settings.music = $('set-music').checked;
-  save.settings.volume = Number($('set-volume').value);
+function showSettingValues() {
+  $('out-music').textContent = `${$('set-music').value} %`;
+  $('out-sfx').textContent = `${$('set-sfx').value} %`;
+  $('out-quality').textContent = QUALITY[Number($('set-quality').value)] ?? '';
+}
+
+function applySettings(e) {
+  save.settings.musicVolume = Number($('set-music').value) / 100;
+  save.settings.sfxVolume = Number($('set-sfx').value) / 100;
   save.settings.autoGas = $('set-autogas').checked;
+  const quality = Number($('set-quality').value);
+  if (quality !== save.settings.quality) {
+    save.settings.quality = quality;
+    renderer.setQuality(quality);
+  }
   audio.setSettings(save.settings);
   input.autoGas = save.settings.autoGas;
+  showSettingValues();
   writeSave(save);
+  // Let the effects volume be heard while the slider moves.
+  if (e?.target?.id === 'set-sfx') audio.play('box', { volume: 0.8 });
 }
-for (const id of ['set-sfx', 'set-music', 'set-volume', 'set-autogas']) $(id).addEventListener('input', applySettings);
+for (const id of ['set-music', 'set-sfx', 'set-quality', 'set-autogas']) $(id).addEventListener('input', applySettings);
 
 function toggleMusic() {
-  save.settings.music = !save.settings.music;
+  if (save.settings.musicVolume > 0) {
+    save.settings.mutedMusic = save.settings.musicVolume;
+    save.settings.musicVolume = 0;
+  } else {
+    save.settings.musicVolume = save.settings.mutedMusic || 0.6;
+  }
   audio.setSettings(save.settings);
   writeSave(save);
 }
 
+/** Fills the controls table and the item lists (help screen and pause menu). */
 function buildHelp() {
-  $('help-items').innerHTML = Object.entries(ITEM_INFO)
+  const tpl = $('tpl-controls');
+  for (const slot of document.querySelectorAll('.controls-slot')) slot.replaceChildren(tpl.content.cloneNode(true));
+  const items = Object.entries(ITEM_INFO)
     .filter(([id]) => id !== 'chili3')
     .map(([, i]) => `<li><span class="ico">${i.icon}</span><div><b>${i.name}</b><span>${i.desc}</span></div></li>`)
     .join('');
+  $('help-items').innerHTML = items;
+  $('pause-items').innerHTML = items;
 }
 
 // ---- menu actions ----------------------------------------------------------------------------------
@@ -666,14 +783,7 @@ function frame(now) {
       handleRaceEvents(race, race.events);
       race.events.length = 0;
       hud.update(race, dt, audio);
-      const p = race.player;
-      audio.updateEngine({
-        speed: p.speed,
-        top: p.params.topSpeed,
-        throttle: race.phase === 'running' ? p.throttle : inp.throttle,
-        boost: p.boostTime > 0,
-        active: !p.finished || race.phase === 'running',
-      });
+      updateEngineSound(race, inp, dt);
       if (state.resultsTimer > 0) {
         state.resultsTimer -= dt;
         if (state.resultsTimer <= 0) showResults();
