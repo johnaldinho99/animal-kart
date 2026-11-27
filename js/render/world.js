@@ -7,6 +7,7 @@ import {
   planetTexture, stripeTexture, canvasTexture, mudTexture, iceTexture,
 } from './materials.js';
 import { createRng, clamp, lerp, smoothstep } from '../core/math.js';
+import { jungleDecor, arcticDecor, spaceDecor, spaceSky } from './decor.js';
 
 export const THEMES = {
   jungle: {
@@ -252,6 +253,8 @@ function distToSegment(px, pz, ax, az, bx, bz) {
   return Math.hypot(px - (ax + ex * t), pz - (az + ez * t));
 }
 
+const tmpColor = new THREE.Color();
+
 function buildTerrain(track, themeId, grid, water) {
   const { x0, z0, nx, nz, cell } = grid;
   const heights = new Float32Array(nx * nz);
@@ -306,8 +309,9 @@ function buildTerrain(track, themeId, grid, water) {
       pos[k * 3] = x;
       pos[k * 3 + 1] = h;
       pos[k * 3 + 2] = z;
-      const n = (Math.sin(x * 0.21 + z * 0.17) + Math.sin(x * 0.05 - z * 0.09)) * 0.25 + 0.5;
-      c.set(palette[Math.floor(clamp(n, 0, 0.999) * palette.length)]);
+      const n = clamp((Math.sin(x * 0.11 + z * 0.08) + Math.sin(x * 0.037 - z * 0.051)) * 0.25 + 0.5, 0, 0.999);
+      const fi = n * (palette.length - 1);
+      c.set(palette[Math.floor(fi)]).lerp(tmpColor.set(palette[Math.ceil(fi)]), fi - Math.floor(fi));
       c.lerp(new THREE.Color(edge), nearRoad * 0.55);
       if (wet > 0) c.lerp(new THREE.Color(sand), clamp(wet * 1.4, 0, 1));
       col[k * 3] = c.r;
@@ -330,7 +334,7 @@ function buildTerrain(track, themeId, grid, water) {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const terrain = new THREE.Mesh(g, m);
   terrain.receiveShadow = true;
   return { mesh: terrain, heights };
@@ -464,117 +468,6 @@ function aurora() {
   return g;
 }
 
-// ---- prefabs for decorations ----------------------------------------------------------------
-
-function jungleDecor(group, grid, heights, rng) {
-  const trunk = mat('#7a5232');
-  const leaf = mat('#2f8f3a', { doubleSide: true });
-  const leaf2 = mat('#47a63c');
-  const leafDark = mat('#22722e');
-  const palmParts = [part(geo.tapered(0.6, 6), trunk, [0, 4, 0], [0, 0, 0], [0.35, 8, 0.35])];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    palmParts.push(part(geo.lowSphere(), leaf, [Math.sin(a) * 1.8, 8.1, Math.cos(a) * 1.8], [0.35, a, 0], [0.6, 0.12, 2.3]));
-  }
-  palmParts.push(part(geo.lowSphere(), mat('#5b3a1c'), [0.4, 7.7, 0.3], [0, 0, 0], 0.35, { castShadow: false }));
-  palmParts.push(part(geo.lowSphere(), mat('#5b3a1c'), [-0.3, 7.6, 0.4], [0, 0, 0], 0.35, { castShadow: false }));
-  const tinted = mat('#ffffff');
-  const treeParts = [
-    part(geo.tapered(0.7, 7), trunk, [0, 3, 0], [0, 0, 0], [0.5, 6, 0.5]),
-    part(geo.ico(0), tinted, [0, 7.5, 0], [0, 0, 0], [4, 3.2, 4], { colorize: true }),
-    part(geo.ico(0), leaf2, [1.8, 6.4, 0.8], [0.4, 0.2, 0], [2.6, 2.2, 2.6]),
-    part(geo.ico(0), leaf, [-1.6, 6.6, -0.9], [0.2, 0.6, 0], [2.8, 2.4, 2.8]),
-  ];
-  const bushParts = [
-    part(geo.ico(0), tinted, [0, 0.8, 0], [0, 0, 0], [1.6, 1.2, 1.6], { colorize: true }),
-    part(geo.ico(0), leafDark, [1, 0.6, 0.4], [0.3, 0, 0], [1.1, 0.9, 1.1]),
-  ];
-  const fernParts = [];
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    fernParts.push(part(geo.cone(4), leaf2, [Math.sin(a) * 0.6, 0.5, Math.cos(a) * 0.6], [0.9 * Math.cos(a), 0, -0.9 * Math.sin(a)], [0.25, 1.6, 0.08], { castShadow: false }));
-  }
-  const rockParts = [part(geo.dodeca(), tinted, [0, 0.4, 0], [0, 0, 0], [1.3, 0.9, 1.1], { colorize: true })];
-  const flowerParts = [part(geo.octa(), mat('#ffffff'), [0, 0.35, 0], [0, 0, 0], 0.3, { colorize: true, castShadow: false })];
-
-  const place = (pts, scaleMin, scaleMax) => pts.map((p) => compose([p.x, p.y, p.z], [0, rng() * Math.PI * 2, 0], lerp(scaleMin, scaleMax, rng())));
-  const tint = (n, colors) => Array.from({ length: n }, () => new THREE.Color(colors[Math.floor(rng() * colors.length)]));
-
-  const palms = scatter(grid, heights, rng, 170, { minClear: 5 });
-  group.add(instanced(palmParts, place(palms, 0.8, 1.35)));
-  const trees = scatter(grid, heights, rng, 240, { minClear: 8 });
-  group.add(instanced(treeParts, place(trees, 0.9, 1.6), { colors: tint(trees.length, ['#22722e', '#2d8a35', '#1d6b2a', '#3f9a3a']) }));
-  const bushes = scatter(grid, heights, rng, 320, { minClear: 2.5 });
-  group.add(instanced(bushParts, place(bushes, 0.7, 1.4), { colors: tint(bushes.length, ['#47a63c', '#5bb546', '#3c9634']) }));
-  const ferns = scatter(grid, heights, rng, 260, { minClear: 1.5, maxDist: 60 });
-  group.add(instanced(fernParts, place(ferns, 0.8, 1.5)));
-  const rocks = scatter(grid, heights, rng, 90, { minClear: 2 });
-  group.add(instanced(rockParts, place(rocks, 0.6, 2.2), { colors: tint(rocks.length, ['#8a8f80', '#7b8072', '#9a9d8c']) }));
-  const flowers = scatter(grid, heights, rng, 380, { minClear: 1.2, maxDist: 45 });
-  group.add(instanced(flowerParts, place(flowers, 0.7, 1.3), { colors: tint(flowers.length, ['#ff5d8f', '#ffd23f', '#ff8c42', '#c77dff', '#ffffff']) }));
-}
-
-function arcticDecor(group, grid, heights, rng) {
-  const trunk = mat('#5b3d26');
-  const pine = mat('#1f5a45');
-  const snow = mat('#f6faff');
-  const pineParts = [part(geo.cyl(6), trunk, [0, 1, 0], [0, 0, 0], [0.35, 2, 0.35])];
-  for (let i = 0; i < 3; i++) {
-    const y = 2.6 + i * 2.1;
-    const r = 2.7 - i * 0.7;
-    pineParts.push(part(geo.cone(7), mat('#ffffff'), [0, y, 0], [0, 0, 0], [r, 3, r], { colorize: true }));
-    pineParts.push(part(geo.cone(7), snow, [0, y + 0.75, 0], [0, 0, 0], [r * 0.72, 1.6, r * 0.72]));
-  }
-  const rockParts = [
-    part(geo.dodeca(), mat('#6f7c8f'), [0, 0.5, 0], [0, 0, 0], [1.5, 1, 1.3]),
-    part(geo.lowSphere(), snow, [0, 1.15, 0], [0, 0, 0], [1.25, 0.35, 1.1]),
-  ];
-  const crystalParts = [
-    part(geo.octa(), mat('#9fe8ff', { emissive: '#3ab8ff', emissiveIntensity: 0.7, roughness: 0.2, opacity: 0.85 }), [0, 1.6, 0], [0, 0, 0.2], [0.6, 1.8, 0.6]),
-    part(geo.octa(), mat('#c9f3ff', { emissive: '#5fd3ff', emissiveIntensity: 0.6, roughness: 0.2, opacity: 0.85 }), [0.6, 1, 0.3], [0.3, 0, -0.4], [0.4, 1.1, 0.4]),
-  ];
-  const place = (pts, a, b) => pts.map((p) => compose([p.x, p.y, p.z], [0, rng() * Math.PI * 2, 0], lerp(a, b, rng())));
-  const pines = scatter(grid, heights, rng, 420, { minClear: 5 });
-  const tints = pines.map(() => new THREE.Color(['#1f5a45', '#245f4a', '#1a4f3d', '#2a6a50'][Math.floor(rng() * 4)]));
-  group.add(instanced(pineParts, place(pines, 0.8, 1.7), { colors: tints }));
-  group.add(instanced(rockParts, place(scatter(grid, heights, rng, 80, { minClear: 2 }), 0.6, 2)));
-  group.add(instanced(crystalParts, place(scatter(grid, heights, rng, 60, { minClear: 7, maxDist: 70 }), 0.8, 2)));
-  // Mountains ringing the map.
-  const b = grid.bounds;
-  const rad = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 240;
-  const rock = mat('#4a5a78');
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + rng() * 0.2;
-    const r = rad + rng() * 120;
-    const h = 120 + rng() * 140;
-    const w = 90 + rng() * 70;
-    const mtn = new THREE.Group();
-    mtn.position.set(b.cx + Math.cos(a) * r, -5, b.cz + Math.sin(a) * r);
-    mtn.add(new THREE.Mesh(geo.cone(7), rock));
-    mtn.children[0].scale.set(w, h, w);
-    mtn.children[0].position.y = h / 2;
-    const cap = new THREE.Mesh(geo.cone(7), snow);
-    cap.scale.set(w * 0.42, h * 0.42, w * 0.42);
-    cap.position.y = h - h * 0.21 + 0.5;
-    mtn.add(cap);
-    mtn.rotation.y = rng() * Math.PI;
-    group.add(mtn);
-  }
-  // A few snowmen near the road.
-  for (const p of scatter(grid, heights, rng, 8, { minClear: 3, maxDist: 30 })) {
-    const sm = new THREE.Group();
-    sm.position.set(p.x, p.y, p.z);
-    sm.rotation.y = rng() * Math.PI * 2;
-    sm.add(mesh(geo.sphere(), snow, [0, 0.9, 0], 1));
-    sm.add(mesh(geo.sphere(), snow, [0, 2.2, 0], 0.7));
-    sm.add(mesh(geo.sphere(), snow, [0, 3.2, 0], 0.5));
-    sm.add(mesh(geo.cone(6), mat('#ff8a2a'), [0, 3.2, 0.6], [0.1, 0.5, 0.1], [Math.PI / 2, 0, 0]));
-    for (const sx of [-1, 1]) sm.add(mesh(geo.sphere(), mat('#111'), [sx * 0.17, 3.35, 0.43], 0.07));
-    sm.add(mesh(geo.cyl(8), mat('#c0392b'), [0, 2.75, 0], [0.55, 0.15, 0.55]));
-    group.add(sm);
-  }
-}
-
 function mesh(g, m, p, s = 1, r) {
   const o = new THREE.Mesh(g, m);
   o.position.set(p[0], p[1], p[2]);
@@ -584,43 +477,6 @@ function mesh(g, m, p, s = 1, r) {
   o.castShadow = true;
   o.receiveShadow = true;
   return o;
-}
-
-function spaceDecor(group, track, rng, animated) {
-  const b = trackBounds(track);
-  // Asteroids around (not on) the track.
-  const rockMat = mat('#6d6584', { roughness: 0.9 });
-  const count = 220;
-  const im = new THREE.InstancedMesh(geo.dodeca(), rockMat, count);
-  const data = [];
-  let placed = 0;
-  for (let t = 0; t < count * 20 && placed < count; t++) {
-    const x = b.minX - 200 + rng() * (b.maxX - b.minX + 400);
-    const z = b.minZ - 200 + rng() * (b.maxZ - b.minZ + 400);
-    const y = -70 + rng() * 120;
-    const p = track.project(x, z, -1);
-    if (Math.abs(p.lateral) < p.hw + 18 && Math.abs(y - p.cy) < 25) continue;
-    const s = 1 + rng() * rng() * 9;
-    data.push({ x, y, z, s, rx: rng() * 6, ry: rng() * 6, sx: (rng() - 0.5) * 0.6, sy: (rng() - 0.5) * 0.6 });
-    placed++;
-  }
-  im.count = data.length;
-  const c = new THREE.Color();
-  data.forEach((d, i) => {
-    c.setHSL(0.7 + rng() * 0.1, 0.15, 0.35 + rng() * 0.25);
-    im.setColorAt(i, c);
-  });
-  im.castShadow = true;
-  group.add(im);
-  const updateAsteroids = (t) => {
-    data.forEach((d, i) => {
-      im.setMatrixAt(i, compose([d.x, d.y, d.z], [d.rx + t * d.sx, d.ry + t * d.sy, 0], d.s));
-    });
-    im.instanceMatrix.needsUpdate = true;
-  };
-  updateAsteroids(0);
-  im.computeBoundingSphere();
-  animated.push(updateAsteroids);
 }
 
 // ---- props --------------------------------------------------------------------------------
@@ -654,19 +510,23 @@ function startGate(track, themeId) {
   const pillarMat = mat(colors[themeId] ?? '#888');
   const span = f.hw + 1.6;
   for (const side of [-1, 1]) {
-    const p = new THREE.Mesh(geo.box(), pillarMat);
-    p.scale.set(1.2, 7.5, 1.2);
+    const p = new THREE.Mesh(geo.rbox(1.3, 7.5, 1.3, 0.3), pillarMat);
     p.position.set(f.x + f.nx * span * side, f.y + 3.75, f.z + f.nz * span * side);
     p.castShadow = true;
     g.add(p);
+    const cap = new THREE.Mesh(geo.sphere(), pillarMat);
+    cap.scale.setScalar(0.85);
+    cap.position.set(f.x + f.nx * span * side, f.y + 7.7, f.z + f.nz * span * side);
+    g.add(cap);
   }
-  const banner = new THREE.Mesh(
-    new THREE.PlaneGeometry(span * 2 + 1.2, 2.4),
-    new THREE.MeshBasicMaterial({ map: textTexture('VILDA VARVET', { accent: themeId === 'space' ? '#ff4fd8' : '#ffcc33' }), side: THREE.DoubleSide }),
-  );
-  banner.position.set(f.x, f.y + 6.6, f.z);
-  banner.rotation.y = f.heading + Math.PI; // face the drivers coming towards it
-  g.add(banner);
+  // The banner reads right from both sides.
+  const bannerMat = new THREE.MeshBasicMaterial({ map: textTexture('VILDA VARVET', { accent: themeId === 'space' ? '#ff4fd8' : '#ffcc33' }) });
+  for (const back of [0, 1]) {
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(span * 2 + 1.2, 2.4), bannerMat);
+    banner.position.set(f.x + f.tx * (back ? 0.03 : -0.03), f.y + 6.6, f.z + f.tz * (back ? 0.03 : -0.03));
+    banner.rotation.y = f.heading + (back ? 0 : Math.PI);
+    g.add(banner);
+  }
   // Checkered line across the road.
   const line = new THREE.Mesh(
     ribbonGeometry(track, { s0: -1, len: 2, lat0: (s, fr) => -fr.hw, lat1: (s, fr) => fr.hw, y: 0.05, step: 1, vScale: 0.5 }),
@@ -882,38 +742,6 @@ function spaceStation(track) {
   return g;
 }
 
-function planets(group, rng) {
-  const defs = [
-    { colors: ['#e9a35b', '#d9854a', '#f3c58b', '#c66a3a'], r: 120, pos: [-500, 220, -650], ring: true },
-    { colors: ['#5fb3ff', '#3a7bd5', '#9ad6ff', '#2a5bb5'], r: 70, pos: [650, 140, -300] },
-    { colors: ['#c77dff', '#9d4edd', '#e0aaff'], r: 45, pos: [300, 300, 700] },
-    { colors: ['#9be15d', '#3fb37f', '#c7f464'], r: 30, pos: [-700, 90, 400] },
-  ];
-  defs.forEach((d, i) => {
-    const m = new THREE.MeshStandardMaterial({ map: planetTexture(d.colors, i + 3), roughness: 0.9, fog: false, emissive: '#1a1030', emissiveIntensity: 0.4 });
-    const p = new THREE.Mesh(new THREE.SphereGeometry(d.r, 40, 24), m);
-    p.position.set(...d.pos);
-    p.rotation.z = 0.3;
-    group.add(p);
-    if (d.ring) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(d.r * 1.4, d.r * 2.2, 64),
-        new THREE.MeshBasicMaterial({ color: '#f3d9a8', transparent: true, opacity: 0.5, side: THREE.DoubleSide, fog: false }),
-      );
-      ring.position.copy(p.position);
-      ring.rotation.set(Math.PI / 2.4, 0.2, 0);
-      group.add(ring);
-    }
-  });
-  const dot = softDotTexture();
-  for (const [col, x, y, z, s] of [['#ff4fd8', -300, 250, -800, 900], ['#4f7bff', 700, 200, 500, 1000], ['#8a4fff', 200, -100, -900, 800]]) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: col, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    sp.position.set(x, y, z);
-    sp.scale.setScalar(s);
-    group.add(sp);
-  }
-}
-
 // ---- features on the road -------------------------------------------------------------------
 
 /** The two sloping sides and the back wall of a jump ramp. */
@@ -939,6 +767,72 @@ function rampSidesGeometry(track, r) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.computeVertexNormals();
   return g;
+}
+
+function jumpPadModel(track, jp, theme, animated) {
+  const mid = track.wrapS(jp.s0 + jp.len / 2);
+  const f = track.frameAt(mid);
+  const pad = new THREE.Group();
+  pad.position.set(f.x + f.nx * jp.lat, f.y + 0.02, f.z + f.nz * jp.lat);
+  pad.rotation.y = f.heading;
+  const w = (jp.lat1 - jp.lat0) / 2;
+  const l = jp.len / 2 + 0.6;
+  if (theme === THEMES.jungle) {
+    const spots = canvasTexture(256, 128, (gg, cw, ch) => {
+      gg.fillStyle = '#e0322f';
+      gg.fillRect(0, 0, cw, ch);
+      gg.fillStyle = '#fff6e8';
+      for (let i = 0; i < 16; i++) {
+        gg.beginPath();
+        gg.ellipse(((i * 53) % cw) + 10, ((i * 37) % (ch - 30)) + 10, 10 + (i % 3) * 5, 8 + (i % 2) * 5, 0, 0, Math.PI * 2);
+        gg.fill();
+      }
+    });
+    const cap = new THREE.Mesh(geo.hemi(), new THREE.MeshStandardMaterial({ map: spots, roughness: 0.45 }));
+    cap.scale.set(w, 0.6, l);
+    cap.receiveShadow = true;
+    pad.add(cap);
+    animated.push((t) => cap.scale.set(w * (1 + Math.sin(t * 4) * 0.03), 0.6 * (1 - Math.sin(t * 4) * 0.08), l));
+  } else if (theme === THEMES.arctic) {
+    const ring = new THREE.Mesh(geo.torus(0.25), mat('#bfefff', { emissive: '#3ab8ff', emissiveIntensity: 0.5, roughness: 0.1 }));
+    ring.rotation.x = Math.PI / 2;
+    ring.scale.set(w, l, 0.6);
+    pad.add(ring);
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(1, 32), glow('#7fe9ff', 0.85));
+    hole.rotation.x = -Math.PI / 2;
+    hole.position.y = 0.04;
+    hole.scale.set(w * 0.8, l * 0.8, 1);
+    pad.add(hole);
+    const steam = [];
+    for (let i = 0; i < 8; i++) {
+      const puff = new THREE.Mesh(geo.lowSphere(), mat('#ffffff', { opacity: 0.45, roughness: 1, depthWrite: false }));
+      pad.add(puff);
+      steam.push(puff);
+    }
+    animated.push((t) => steam.forEach((puff, i) => {
+      const ph = (t * 0.7 + i / steam.length) % 1;
+      puff.position.set(Math.sin(i * 2.3) * w * 0.4, ph * 4, Math.cos(i * 1.7) * l * 0.4);
+      puff.scale.setScalar(0.4 + ph * 1.1);
+    }));
+  } else {
+    const hex = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.16, 6), glow('#ff4fd8', 0.55, true));
+    hex.scale.set(w, 1, l);
+    pad.add(hex);
+    const edge = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 6, 6), glow('#4ff0ff'));
+    edge.rotation.set(Math.PI / 2, 0, Math.PI / 6);
+    edge.scale.set(w, l, 1);
+    edge.position.y = 0.12;
+    pad.add(edge);
+    const arrows = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.2, l * 1.4), new THREE.MeshBasicMaterial({ map: chevronTexture('#ffffff'), transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false }));
+    arrows.rotation.x = -Math.PI / 2;
+    arrows.position.y = 0.14;
+    pad.add(arrows);
+    animated.push((t) => {
+      arrows.material.map.offset.y = -t * 1.4;
+      hex.material.opacity = 0.45 + Math.sin(t * 6) * 0.15;
+    });
+  }
+  return pad;
 }
 
 function roadFeatures(track, theme, animated) {
@@ -979,6 +873,7 @@ function roadFeatures(track, theme, animated) {
     sides.castShadow = true;
     g.add(sides);
   }
+  for (const jp of track.jumpPads) g.add(jumpPadModel(track, jp, theme, animated));
   for (const gp of track.gaps) {
     for (const s of [gp.s0, gp.s1]) {
       const m = new THREE.Mesh(
@@ -1025,7 +920,7 @@ function jungleWater(track, grid) {
 // ---- main entry ---------------------------------------------------------------------------------
 
 /** Builds everything for one track. Returns { group, theme, update(t, dt, camera) }. */
-export function buildWorld(track) {
+export function buildWorld(track, { density = 1 } = {}) {
   const themeId = track.theme;
   const theme = THEMES[themeId];
   const rng = createRng(track.length | 0);
@@ -1047,22 +942,22 @@ export function buildWorld(track) {
   }
   if (themeId === 'jungle') {
     sky.add(mesh(geo.sphere(2), glow('#fff6d8'), [400, 520, 300], 30));
-    const cloud = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e8f1fb', emissiveIntensity: 0.75, roughness: 1, flatShading: true });
-    for (let i = 0; i < 18; i++) {
+    const cloud = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e8f1fb', emissiveIntensity: 0.75, roughness: 1 });
+    for (let i = 0; i < 22; i++) {
       const a = rng() * Math.PI * 2;
       const r = 500 + rng() * 300;
       const c = new THREE.Group();
       c.position.set(Math.cos(a) * r, 220 + rng() * 120, Math.sin(a) * r);
-      for (let k = 0; k < 4; k++) c.add(new THREE.Mesh(geo.ico(1), cloud));
-      c.children.forEach((m, k) => {
-        m.position.set((k - 1.5) * 22, rng() * 8, rng() * 14);
-        m.scale.set(26 + rng() * 14, 12 + rng() * 8, 20);
-        m.material = cloud;
-      });
+      for (let k = 0; k < 5; k++) {
+        const m = new THREE.Mesh(geo.blob(400 + k, 0.12, 2), cloud);
+        m.position.set((k - 2) * 18, rng() * 8 + (k % 2) * 6, rng() * 14);
+        m.scale.set(22 + rng() * 14, 12 + rng() * 9, 18);
+        c.add(m);
+      }
       sky.add(c);
     }
   }
-  if (themeId === 'space') planets(sky, rng);
+  if (themeId === 'space') spaceSky(sky, rng, animated);
   sky.traverse((o) => {
     if (o.material) o.material.fog = false;
   });
@@ -1140,8 +1035,13 @@ export function buildWorld(track) {
     if (themeId === 'jungle') water = jungleWater(track, grid);
     const { mesh: terrain, heights } = buildTerrain(track, themeId, grid, water);
     group.add(terrain);
-    if (themeId === 'jungle') jungleDecor(group, grid, heights, rng);
-    else arcticDecor(group, grid, heights, rng);
+    const ctx = {
+      group, track, rng, density, animated, water, theme: themeId, bounds: grid.bounds,
+      scatter: (count, opts) => scatter(grid, heights, rng, count, opts),
+      ground: (x, z) => terrainHeight(grid, heights, x, z),
+    };
+    if (themeId === 'jungle') jungleDecor(ctx);
+    else arcticDecor(ctx);
     if (water) {
       const b = grid.bounds;
       const wm = new THREE.MeshStandardMaterial({ color: '#2b93ad', roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.82 });
@@ -1155,7 +1055,7 @@ export function buildWorld(track) {
       });
     }
   } else {
-    spaceDecor(group, track, rng, animated);
+    spaceDecor({ group, track, rng, density, animated, theme: themeId, bounds: trackBounds(track), ground: () => 0 });
     group.add(spaceStation(track));
   }
 

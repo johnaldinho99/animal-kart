@@ -1,8 +1,8 @@
-// Low-poly models built from primitives: the hybrid animals, vehicles, items and item boxes.
-// Every model faces +z with y up.
+// Models built from smooth primitives: the hybrid animals, vehicles, items, item boxes
+// and the obstacles on the road. Every model faces +z with y up.
 
 import * as THREE from 'three';
-import { mat, glow, geo, pawTexture } from './materials.js';
+import { mat, glow, geo, pawTexture, crateTexture, carvedStoneTexture, totemTexture } from './materials.js';
 
 // ---- building blocks ---------------------------------------------------------
 
@@ -19,9 +19,18 @@ function mesh(g, m, p, s, r) {
 }
 const ball = (m, p, s, r) => mesh(geo.sphere(), m, p, s, r);
 const orb = (m, p, s, r) => mesh(geo.sphere(2), m, p, s, r);
-const block = (m, p, s, r) => mesh(geo.box(), m, p, s, r);
 const rod = (m, p, s, r) => mesh(geo.cyl(), m, p, s, r);
 const spike = (m, p, s, r) => mesh(geo.cone(), m, p, s, r);
+
+/** A box with rounded edges, built at its real size so the rounding is not stretched. */
+function block(m, p, s, r, round = 0.45) {
+  const [w, h, d] = typeof s === 'number' ? [s, s, s] : s;
+  const o = new THREE.Mesh(geo.rbox(w, h, d, Math.min(w, h, d) * round), m);
+  if (p) o.position.set(p[0], p[1], p[2]);
+  if (r) o.rotation.set(r[0], r[1], r[2]);
+  o.castShadow = true;
+  return o;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -31,7 +40,7 @@ function limb(m, a, b, radius, radiusB = radius) {
   const B = new THREE.Vector3(...b);
   const dir = B.clone().sub(A);
   const len = dir.length();
-  const g = radiusB === radius ? geo.cyl(8) : geo.tapered(radiusB / radius, 8);
+  const g = radiusB === radius ? geo.cyl(14) : geo.tapered(radiusB / radius, 14);
   const o = new THREE.Mesh(g, m);
   o.position.copy(A).add(B).multiplyScalar(0.5);
   o.scale.set(radius, len, radius);
@@ -92,16 +101,25 @@ export function mergeStatic(root) {
   }
 }
 
+/** Merges the meshes inside each animated part, so a wing or an ear is one draw call. */
+function mergeLiveParts(root) {
+  const lives = [];
+  root.traverse((o) => {
+    if (o !== root && o.userData.live && !o.isMesh) lives.push(o);
+  });
+  for (const o of lives) mergeStatic(o);
+}
+
 function eyes(parent, { x, y, z, size, iris = null, pupil = '#151515', spread = 0 }) {
   const list = [];
   for (const sx of [-1, 1]) {
     const e = new THREE.Group();
     e.position.set(sx * x, y, z);
     e.rotation.y = sx * spread;
-    e.add(orb(mat('#ffffff', { smooth: true, roughness: 0.3 }), [0, 0, 0], size));
-    if (iris) e.add(orb(mat(iris, { smooth: true, roughness: 0.3 }), [0, 0, size * 0.55], [size * 0.7, size * 0.7, size * 0.5]));
-    e.add(orb(mat(pupil, { smooth: true, roughness: 0.2 }), [0, 0, size * (iris ? 0.78 : 0.62)], size * (iris ? 0.4 : 0.55)));
-    e.add(orb(glow('#ffffff'), [size * 0.22, size * 0.28, size * 0.98], size * 0.15));
+    e.add(ball(mat('#ffffff', { roughness: 0.25 }), [0, 0, 0], size));
+    if (iris) e.add(mesh(geo.lowSphere(), mat(iris, { roughness: 0.25 }), [0, 0, size * 0.55], [size * 0.7, size * 0.7, size * 0.5]));
+    e.add(mesh(geo.lowSphere(), mat(pupil, { roughness: 0.15 }), [0, 0, size * (iris ? 0.78 : 0.62)], size * (iris ? 0.4 : 0.55)));
+    e.add(mesh(geo.lowSphere(), glow('#ffffff'), [size * 0.22, size * 0.28, size * 0.98], size * 0.15));
     parent.add(e);
     list.push(e);
   }
@@ -263,8 +281,8 @@ const CHARACTER_BUILDERS = {
   },
 
   kamelont(c, g) {
-    const skin = new THREE.MeshStandardMaterial({ color: c.color, flatShading: true, roughness: 0.6 });
-    const belly = new THREE.MeshStandardMaterial({ color: '#c8f2e4', flatShading: true, roughness: 0.6 });
+    const skin = new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.55 });
+    const belly = new THREE.MeshStandardMaterial({ color: '#c8f2e4', roughness: 0.6 });
     const hump = mat(c.accent);
     g.add(ball(skin, [0, 0.55, -0.05], [0.58, 0.55, 0.62]));
     g.add(ball(belly, [0, 0.5, 0.26], [0.4, 0.4, 0.3]));
@@ -424,10 +442,15 @@ export function buildCharacter(character) {
 function wheel(radius, width) {
   const w = new THREE.Group();
   const spin = new THREE.Group();
-  spin.add(rod(mat('#1c1c22', { roughness: 0.95 }), [0, 0, 0], [radius, width, radius], [0, 0, Math.PI / 2]));
-  spin.add(rod(mat('#cfd3dc', { metalness: 0.3, roughness: 0.4 }), [0, 0, 0], [radius * 0.55, width * 1.08, radius * 0.55], [0, 0, Math.PI / 2]));
-  spin.add(block(mat('#8b8f99'), [0, 0, 0], [width * 1.12, radius * 1.1, radius * 0.18]));
+  const rubber = mat('#1d1d24', { roughness: 0.85 });
+  const metal = mat('#d7dbe4', { metalness: 0.6, roughness: 0.3 });
+  // A fat torus is the tyre, a cylinder fills the middle.
+  spin.add(mesh(geo.torus(0.42), rubber, [0, 0, 0], [radius * 0.7, radius * 0.7, width * 1.2], [0, Math.PI / 2, 0]));
+  spin.add(rod(rubber, [0, 0, 0], [radius * 0.62, width * 0.9, radius * 0.62], [0, 0, Math.PI / 2]));
+  spin.add(rod(metal, [0, 0, 0], [radius * 0.48, width * 1.02, radius * 0.48], [0, 0, Math.PI / 2]));
+  spin.add(block(metal, [0, 0, 0], [width * 1.06, radius * 0.95, radius * 0.16]));
   w.add(spin);
+  mergeStatic(spin);
   return { pivot: w, spin };
 }
 
@@ -563,6 +586,7 @@ export function buildKart(character, vehicle) {
   body.add(veh.group);
   mergeStatic(veh.group);
   const ch = buildCharacter(character);
+  mergeLiveParts(ch.group);
   mergeStatic(ch.group);
   ch.group.position.copy(veh.seat);
   body.add(ch.group);
@@ -590,8 +614,47 @@ export function buildKart(character, vehicle) {
   shield.position.y = 1.1;
   shield.visible = false;
   root.add(shield);
-  return { root, body, veh, ch, flames, shield, steeringWheel: wheelG };
+  // The comet: layers of fire round the kart and a long burning tail.
+  const comet = new THREE.Group();
+  comet.position.y = 1.1;
+  const outer = new THREE.Mesh(geo.sphere(), cometMat('#ff7a1a', 0.16));
+  outer.scale.setScalar(2.5);
+  const inner = new THREE.Mesh(geo.sphere(), cometMat('#ffd27a', 0.2));
+  inner.scale.setScalar(1.9);
+  // Short enough that the chase camera stays outside it.
+  const tail = new THREE.Mesh(cometTailGeo, cometMat('#ff6a1a', 0.22));
+  tail.scale.set(1.7, 1.7, 4.2);
+  const tail2 = new THREE.Mesh(cometTailGeo, cometMat('#fff1a8', 0.26));
+  tail2.scale.set(0.95, 0.95, 3);
+  comet.add(outer, inner, tail, tail2);
+  comet.visible = false;
+  root.add(comet);
+  const orbit = [0, 1, 2].map(() => {
+    const c = buildItemModel('coconut');
+    c.scale.setScalar(0.55);
+    c.visible = false;
+    root.add(c);
+    return c;
+  });
+  const trail = [0, 1, 2].map(() => {
+    const b = buildItemModel('banana');
+    b.visible = false;
+    root.add(b);
+    return b;
+  });
+  return { root, body, veh, ch, flames, shield, steeringWheel: wheelG, comet, cometParts: { outer, inner, tail, tail2 }, orbit, trail };
 }
+
+function cometMat(color, opacity) {
+  return new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+}
+
+const cometTailGeo = (() => {
+  const g = new THREE.ConeGeometry(1, 1, 18, 1, true);
+  g.translate(0, -0.5, 0);
+  g.rotateX(Math.PI / 2);
+  return g;
+})();
 
 // ---- items ---------------------------------------------------------------------------
 
@@ -660,10 +723,93 @@ export function buildItemBox() {
     });
   }
   const g = new THREE.Group();
-  const cube = new THREE.Mesh(geo.box(), pawMat);
-  cube.scale.setScalar(1.5);
+  const cube = new THREE.Mesh(geo.rbox(1.5, 1.5, 1.5, 0.28), pawMat);
   cube.castShadow = true;
   g.add(cube);
   g.add(orb(glow('#ffffff', 0.6, true), [0, 0, 0], 0.45));
+  return g;
+}
+
+// ---- obstacles -----------------------------------------------------------------------
+
+/**
+ * The look of an obstacle per theme. Returns a group; the renderer moves it.
+ *   roller: userData.ball is rotated as it rolls.
+ *   bumper: userData.flash are materials whose glow pulses when someone bounces off.
+ */
+export function buildHazardModel(type, theme) {
+  const g = new THREE.Group();
+  const flash = [];
+  if (type === 'roller') {
+    const b = new THREE.Group();
+    if (theme === 'jungle') {
+      b.add(mesh(geo.sphere(2), new THREE.MeshStandardMaterial({ map: carvedStoneTexture(), roughness: 0.85 }), [0, 0, 0], 2.2));
+      for (let i = 0; i < 5; i++) b.add(mesh(geo.blob(500 + i, 0.2, 1), mat('#5e9c3c', { roughness: 0.95 }), [Math.sin(i * 2.1) * 1.9, Math.cos(i * 1.3) * 1.2, Math.cos(i * 2.1) * 1.9], 0.45));
+    } else if (theme === 'arctic') {
+      b.add(mesh(geo.blob(510, 0.06, 3), mat('#f7fbff', { roughness: 0.8 }), [0, 0, 0], 2.2));
+      for (let i = 0; i < 7; i++) b.add(mesh(geo.blob(520 + i, 0.25, 1), mat('#e3eefc', { roughness: 0.85 }), [Math.sin(i * 2.4) * 2, Math.cos(i * 1.7) * 1.4, Math.cos(i * 2.4) * 2], 0.5));
+    } else {
+      b.add(mesh(geo.blob(530, 0.24, 3), mat('#776a92', { roughness: 0.9 }), [0, 0, 0], 2.05));
+      const veins = mat('#4ff0ff', { emissive: '#4ff0ff', emissiveIntensity: 1.3, roughness: 0.2, flat: true });
+      for (let i = 0; i < 6; i++) b.add(mesh(geo.octa(), veins, [Math.sin(i * 2.4) * 1.9, Math.cos(i * 1.9) * 1.3, Math.cos(i * 2.4) * 1.9], [0.35, 0.7, 0.35], [i, i * 2, 0]));
+    }
+    g.add(b);
+    g.userData.ball = b;
+  } else if (type === 'block') {
+    if (theme === 'jungle') {
+      g.add(mesh(geo.rbox(2.5, 2.5, 2.5, 0.2), new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.8 }), [0, 1.25, 0]));
+      const yellow = mat('#ffd83b', { roughness: 0.5 });
+      for (let i = 0; i < 3; i++) g.add(mesh(geo.sphere(), yellow, [-0.5 + i * 0.5, 2.62, 0], [0.13, 0.13, 0.5], [0, 0.3 * i, 0.4]));
+    } else if (theme === 'arctic') {
+      const snow = mat('#f8fbff', { roughness: 0.8 });
+      g.add(ball(snow, [0, 0.95, 0], 1.0));
+      g.add(ball(snow, [0, 2.2, 0], 0.72));
+      g.add(ball(snow, [0, 3.2, 0], 0.5));
+      g.add(spike(mat('#ff8a2a'), [0, 3.18, 0.6], [0.09, 0.5, 0.09], [Math.PI / 2, 0, 0]));
+      for (const sx of [-1, 1]) g.add(ball(mat('#1b1b1f'), [sx * 0.17, 3.34, 0.42], 0.06));
+      g.add(mesh(geo.torus(0.3), mat('#e0443a'), [0, 2.78, 0], [0.52, 0.52, 0.6], [Math.PI / 2, 0, 0]));
+      g.add(mesh(geo.tapered(1.3), mat('#2f6fd6'), [0, 3.82, 0], [0.4, 0.55, 0.4]));
+      for (const sx of [-1, 1]) g.add(limb(mat('#6b4524'), [sx * 0.6, 2.3, 0], [sx * 1.4, 2.9, 0.1], 0.05));
+    } else {
+      g.add(mesh(geo.cyl(6), mat('#3a3a5e', { metalness: 0.6, roughness: 0.3 }), [0, 0.2, 0], [1.4, 0.4, 1.4]));
+      const c1 = mat('#7ff6ff', { emissive: '#2ad0ff', emissiveIntensity: 1.1, roughness: 0.1, opacity: 0.85, flat: true });
+      const c2 = mat('#ff9ff0', { emissive: '#ff4fd8', emissiveIntensity: 1, roughness: 0.1, opacity: 0.85, flat: true });
+      g.add(mesh(geo.octa(), c1, [0, 1.6, 0], [0.75, 1.6, 0.75], [0, 0.3, 0]));
+      g.add(mesh(geo.octa(), c2, [0.75, 1.1, 0.3], [0.45, 1.0, 0.45], [0.3, 0, -0.4]));
+      g.add(mesh(geo.octa(), c1, [-0.7, 1.0, -0.3], [0.4, 0.9, 0.4], [-0.3, 0, 0.5]));
+    }
+  } else if (type === 'bumper') {
+    if (theme === 'jungle') {
+      const tex = totemTexture();
+      tex.repeat.set(2, 1.4);
+      const wood = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, emissive: '#ffb347', emissiveIntensity: 0 });
+      flash.push(wood);
+      g.add(mesh(geo.cyl(20), wood, [0, 2.3, 0], [1.6, 4.6, 1.6]));
+      g.add(block(mat('#e67e22'), [0, 3.9, 0], [4.2, 0.55, 0.4]));
+      g.add(spike(mat('#c0392b'), [0, 5.2, 0], [1.6, 1.4, 1.6]));
+    } else if (theme === 'arctic') {
+      const ice = new THREE.MeshStandardMaterial({ color: '#bfefff', emissive: '#3ab8ff', emissiveIntensity: 0.45, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.8, flatShading: true });
+      flash.push(ice);
+      g.add(mesh(new THREE.CylinderGeometry(1.35, 1.6, 4.8, 6), ice, [0, 2.4, 0]));
+      g.add(mesh(new THREE.ConeGeometry(1.35, 1.4, 6), ice, [0, 5.5, 0]));
+      g.add(mesh(geo.torus(0.4), mat('#f6faff', { roughness: 0.8 }), [0, 0.15, 0], [1.6, 1.6, 0.8], [Math.PI / 2, 0, 0]));
+    } else {
+      const metal = mat('#c8ccd8', { metalness: 0.7, roughness: 0.25 });
+      g.add(mesh(geo.cyl(24), metal, [0, 0.35, 0], [1.6, 0.7, 1.6]));
+      const ringMat = new THREE.MeshStandardMaterial({ color: '#4ff0ff', emissive: '#4ff0ff', emissiveIntensity: 0.8, roughness: 0.2 });
+      const capMat = new THREE.MeshStandardMaterial({ color: '#ff4fd8', emissive: '#ff4fd8', emissiveIntensity: 0.5, roughness: 0.25 });
+      flash.push(ringMat, capMat);
+      g.add(mesh(geo.torus(0.25), ringMat, [0, 0.95, 0], [1.5, 1.5, 1.5], [Math.PI / 2, 0, 0]));
+      g.add(mesh(geo.cyl(24), metal, [0, 1.3, 0], [1.1, 0.7, 1.1]));
+      g.add(mesh(geo.hemi(), capMat, [0, 1.65, 0], [1.45, 0.8, 1.45]));
+    }
+  }
+  g.userData.flash = flash;
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
   return g;
 }

@@ -119,12 +119,18 @@ const FLAME = [C('#ffb347'), C('#ff7a2a'), C('#fff1a8')];
 const DUST = { offroad: C('#8a6a3c'), mud: C('#4d3218'), arctic: C('#ffffff'), space: C('#9f8cff'), ice: C('#d9f6ff') };
 const STAR = [C('#ffe14a'), C('#ffffff'), C('#ffb3e6')];
 const CONFETTI = ['#ff4a6e', '#ffd23f', '#4ff0ff', '#7dff6a', '#c77dff', '#ff9f43'].map(C);
+const GOLD = ['#ffe066', '#fff3b0', '#ffc533'].map(C);
+const DEBRIS = {
+  jungle: ['#b07a42', '#8a5a2b', '#ffd83b'].map(C),
+  arctic: ['#ffffff', '#e3eefc', '#ff8a2a'].map(C),
+  space: ['#7ff6ff', '#ff9ff0', '#ffffff'].map(C),
+};
 
 export class Effects {
   constructor(scene) {
     const tex = softDotTexture();
-    this.glow = new ParticleSystem(2200, true, tex);
-    this.soft = new ParticleSystem(1800, false, tex);
+    this.glow = new ParticleSystem(3200, true, tex);
+    this.soft = new ParticleSystem(2600, false, tex);
     scene.add(this.glow.points);
     scene.add(this.soft.points);
     this.rnd = Math.random;
@@ -229,6 +235,48 @@ export class Effects {
     if (r() > 0.35) return;
     this.glow.emit(cam.x + (r() - 0.5) * 80, cam.y - 2 + r() * 6, cam.z + (r() - 0.5) * 80,
       (r() - 0.5) * 1.5, (r() - 0.5) * 0.8, (r() - 0.5) * 1.5, C('#d9ff7a'), 0.4, 3, { drag: 0.1 });
+  }
+
+  /** A ring of light racing outwards (the jungle roar). */
+  shockwave(x, y, z, color, radius) {
+    const col = C(color);
+    const n = 110;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const sp = radius / 0.5;
+      this.glow.emit(x + Math.cos(a), y + 0.6, z + Math.sin(a), Math.cos(a) * sp, 1 + this.rnd() * 2, Math.sin(a) * sp, col, 1.5, 0.5, { drag: 1.2 });
+    }
+    this.burst(x, y + 1, z, [col, C('#ffffff')], 30, 6, 0.9, 0.5);
+  }
+
+  /** Fire streaming off a comet. */
+  cometTrail(p, fx, fz) {
+    const r = this.rnd;
+    for (let i = 0; i < 3; i++) {
+      this.glow.emit(p.x + (r() - 0.5) * 2, p.y + (r() - 0.5) * 2, p.z + (r() - 0.5) * 2,
+        -fx * 14 + (r() - 0.5) * 4, (r() - 0.5) * 3, -fz * 14 + (r() - 0.5) * 4,
+        FLAME[Math.floor(r() * 3)], 1.6 + r(), 0.45 + r() * 0.3, { drag: 2, grow: -0.5 });
+    }
+  }
+
+  /** Golden sparkles (the golden chili). */
+  sparkle(p) {
+    const r = this.rnd;
+    this.glow.emit(p.x + (r() - 0.5) * 2.2, p.y + 0.5 + r() * 1.5, p.z + (r() - 0.5) * 2.2,
+      (r() - 0.5) * 2, 1 + r() * 2, (r() - 0.5) * 2, GOLD[Math.floor(r() * GOLD.length)], 0.45, 0.6, { drag: 1, gravity: -1 });
+  }
+
+  /** Bits flying when a crate, snowman or crystal breaks. */
+  debris(x, y, z, kind) {
+    const cols = DEBRIS[kind] ?? DEBRIS.jungle;
+    const r = this.rnd;
+    for (let i = 0; i < 34; i++) {
+      const a = r() * Math.PI * 2;
+      const s = 3 + r() * 7;
+      const sys = kind === 'space' ? this.glow : this.soft;
+      sys.emit(x, y + 1 + r() * 1.5, z, Math.cos(a) * s, 3 + r() * 6, Math.sin(a) * s, cols[i % cols.length], 0.5 + r() * 0.5, 0.9 + r() * 0.4, { gravity: 18, drag: 0.8 });
+    }
+    if (kind === 'arctic') this.smoke(x, y, z, 10);
   }
 
   spout(p) {
